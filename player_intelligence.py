@@ -7,6 +7,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
 
+from api_monitor import monitored_call
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / 'data'
 NHL_API = 'https://api-web.nhle.com/v1'
@@ -24,7 +26,15 @@ def normalize_team(team):
     return TEAM_ALIASES.get(team, team)
 
 def get_json(url, params=None):
-    response = SESSION.get(url, params=params, timeout=20)
+    response = monitored_call(
+        "nhl",
+        "player_intelligence",
+        "GET",
+        SESSION.get,
+        url,
+        params=params,
+        timeout=20,
+    )
     response.raise_for_status()
     return response.json()
 
@@ -38,7 +48,7 @@ def save_json(filename, payload):
     temporary.write_text(json.dumps(payload, indent=2, allow_nan=False)+'\n', encoding='utf-8')
     temporary.replace(path)
 
-def find_nhl_player(player):
+def _search_nhl_player(player):
     name = player['name']
     team = normalize_team(player.get('nhl_team'))
     for query in dict.fromkeys([name, name.replace('-', ' '), name.split()[-1], name.split()[-1].split('-')[-1]]):
@@ -51,6 +61,32 @@ def find_nhl_player(player):
         if len(ids) == 1:
             return int(ids.pop())
     return None
+
+
+def find_nhl_player(player):
+    from nhl_identity_cache import lookup, remember
+
+    key = player.get("player_key")
+    name = player["name"]
+
+    if key:
+        cached = lookup(key, name)
+
+        if cached is not None:
+            return cached
+
+    nhl_id = _search_nhl_player(player)
+
+    if nhl_id is not None and key:
+        remember(
+            key,
+            name,
+            nhl_id,
+            "nhl_search",
+        )
+
+    return nhl_id
+
 
 def fetch_game_log(player_id, season):
     games = get_json(f'{NHL_API}/player/{player_id}/game-log/{season}/2').get('gameLog')
@@ -105,7 +141,16 @@ def fetch_upcoming_schedule(start_date, days=21):
     for offset in range(days):
         date = (start_date+timedelta(days=offset)).isoformat()
         try:
-            games = get_json(f'{NHL_API}/score/{date}').get('games')
+            from nhl_schedule_cache import get_schedule
+
+            payload = get_schedule(
+                date,
+                lambda requested_date: get_json(
+                    f'{NHL_API}/score/{requested_date}'
+                ),
+            )
+
+            games = payload.get('games')
             if not isinstance(games,list):
                 raise ValueError('Missing schedule data')
             entries = []

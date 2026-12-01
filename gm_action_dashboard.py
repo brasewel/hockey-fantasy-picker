@@ -423,6 +423,17 @@ def render_gm_action_dashboard(target_date):
     with tabs[3]:
         render_health(result)
 
+        from api_dashboard import render_api_health
+
+        st.divider()
+        render_api_health()
+
+        from api_budget_dashboard import render_api_budgets
+
+        st.divider()
+        render_api_budgets()
+
+
     with tabs[4]:
         report = build_review_report(result)
 

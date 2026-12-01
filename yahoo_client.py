@@ -4,10 +4,13 @@ import requests
 import time
 
 from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+from api_retry_policy import build_yahoo_retry
+from api_protection import enabled
 
 from auth import get_access_token
 from config import API_BASE_URL, BASE_DIR
+
+from api_monitor import monitored_call
 
 
 class YahooFantasyClient:
@@ -15,19 +18,7 @@ class YahooFantasyClient:
     def __init__(self):
         self.session = requests.Session()
 
-        retries = Retry(
-            total=4,
-            connect=4,
-            read=3,
-            status=3,
-            other=2,
-            backoff_factor=2,
-            backoff_max=30,
-            status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset({"GET"}),
-            respect_retry_after_header=True,
-            raise_on_status=False,
-        )
+        retries = build_yahoo_retry(enabled())
 
         adapter = HTTPAdapter(
             max_retries=retries,
@@ -56,7 +47,11 @@ class YahooFantasyClient:
         query.update(params or {})
 
         try:
-            response = self.session.get(
+            response = monitored_call(
+                "yahoo",
+                "fantasy_read",
+                "GET",
+                self.session.get,
                 f"{API_BASE_URL}/{endpoint.lstrip('/')}",
                 headers=headers,
                 params=query,

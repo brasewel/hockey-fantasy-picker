@@ -11,6 +11,8 @@ from config import BASE_DIR, TEAM_KEY
 from yahoo_client import YahooFantasyClient
 from yahoo_parser import parse_players
 
+from api_monitor import monitored_call
+
 DATA_DIR = BASE_DIR / "data"
 EASTERN = ZoneInfo("America/Toronto")
 
@@ -82,10 +84,26 @@ def fetch_schedule(date):
         f"{date}"
     )
 
-    response = requests.get(url, timeout=20)
-    response.raise_for_status()
+    from nhl_schedule_cache import get_schedule
 
-    payload = response.json()
+    def fetch_payload(requested_date):
+        response = monitored_call(
+            "nhl",
+            "daily_schedule",
+            "GET",
+            requests.get,
+            "https://api-web.nhle.com/v1/score/"
+            + requested_date,
+            timeout=20,
+        )
+
+        response.raise_for_status()
+        return response.json()
+
+    payload = get_schedule(
+        str(date),
+        fetch_payload,
+    )
 
     if "games" not in payload:
         raise RuntimeError(

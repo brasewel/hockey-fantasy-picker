@@ -42,7 +42,7 @@ def normalize_team(team):
     return aliases.get(team, team)
 
 
-async def fetch_goalie_data(date):
+async def _fetch_goalie_data(date):
     async with asyncio.timeout(30):
         async with streamable_http_client(
             MCP_URL
@@ -100,6 +100,18 @@ async def fetch_goalie_data(date):
                     )
 
                 return payload
+
+
+async def fetch_goalie_data(date):
+    from api_monitor import monitored_async_call
+
+    return await monitored_async_call(
+        "goalie",
+        "starting_goalies",
+        _fetch_goalie_data,
+        date,
+    )
+
 
 
 def build_goalie_index(payload):

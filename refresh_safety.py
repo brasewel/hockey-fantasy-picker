@@ -211,6 +211,12 @@ def protected_refresh(mode, target_date, validator=None):
     """Lock refresh and roll back on a handled failure."""
 
     with refresh_lock():
+        from api_protection import enabled
+        from refresh_cooldown import reserve_refresh
+
+        if enabled():
+            reserve_refresh(mode)
+
         started = timestamp()
         snapshot = create_snapshot()
 
@@ -221,11 +227,16 @@ def protected_refresh(mode, target_date, validator=None):
             "snapshot": snapshot.name,
         }
 
-        try:
-            yield
+        event["refresh_id"] = snapshot.name
 
-            if validator is not None:
-                validator()
+        try:
+            from refresh_context import refresh_context
+
+            with refresh_context(snapshot.name):
+                yield
+
+                if validator is not None:
+                    validator()
 
         except BaseException as exc:
             event["status"] = "FAILED"

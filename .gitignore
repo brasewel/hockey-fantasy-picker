@@ -34,3 +34,4 @@ htmlcov/
 *.log
 *.bak
 backups/
+/runtime/

@@ -21,6 +21,8 @@ from config import (
     validate_config,
 )
 
+from api_monitor import monitored_call
+
 app = Flask(__name__)
 oauth_state = secrets.token_urlsafe(32)
 callback_completed = False
@@ -68,7 +70,11 @@ def get_authorization_url():
 
 
 def request_tokens(data):
-    response = requests.post(
+    response = monitored_call(
+        "yahoo_auth",
+        "token_request",
+        "POST",
+        requests.post,
         TOKEN_URL,
         auth=(CLIENT_ID, CLIENT_SECRET),
         data=data,
