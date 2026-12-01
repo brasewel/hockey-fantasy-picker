@@ -99,7 +99,7 @@ def summarize_goalie(games):
 def recent_form(games, is_goalie, as_of):
     return {str(days):(summarize_goalie if is_goalie else summarize_skater)([g for g in games if (as_of-timedelta(days=days-1)).isoformat() <= g.get('gameDate','') <= as_of.isoformat()]) for days in (7,14,30)}
 
-def fetch_upcoming_schedule(start_date, days=14):
+def fetch_upcoming_schedule(start_date, days=21):
     schedule, failed = {}, []
     now = datetime.now(timezone.utc)
     for offset in range(days):
@@ -146,7 +146,7 @@ def collect_player_intelligence():
             games = fetch_game_log(nhl_id,season)
             is_goalie = 'G' in p['positions']
             upcoming = player_schedule(p.get('nhl_team'),schedule)
-            results[key] = {'name':p['name'],'nhl_player_id':nhl_id,'team':p.get('nhl_team'),'positions':p['positions'],'my_player':p.get('my_player',False),'available':p.get('available',False),'status':p.get('status'),'recent_form':recent_form(games,is_goalie,as_of),'season_blocks_per_game':p.get('rates',{}).get('32'),'upcoming_games':upcoming,'games_next_7_days':sum(g['date']<=(as_of+timedelta(days=6)).isoformat() for g in upcoming),'games_next_14_days':len(upcoming),'schedule_complete':not schedule['failed_dates']}
+            results[key] = {'name':p['name'],'nhl_player_id':nhl_id,'team':p.get('nhl_team'),'positions':p['positions'],'my_player':p.get('my_player',False),'available':p.get('available',False),'status':p.get('status'),'recent_form':recent_form(games,is_goalie,as_of),'season_blocks_per_game':p.get('rates',{}).get('32'),'upcoming_games':upcoming,'games_next_7_days':sum(g['date']<=(as_of+timedelta(days=6)).isoformat() for g in upcoming),'games_next_14_days':sum(g['date'] <= (as_of+timedelta(days=13)).isoformat() for g in upcoming),'schedule_complete':not schedule['failed_dates']}
         except Exception as exc:
             failures.append({'player':p['name'],'player_key':key,'error':str(exc)})
             print('  WARNING:',exc)

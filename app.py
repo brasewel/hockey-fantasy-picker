@@ -859,12 +859,130 @@ with tabs[0]:
             st.warning(f"Championship analysis unavailable: {exc}. Rebuild enhanced analysis.")
     else:
         st.info("Rebuild enhanced analysis to view championship scenarios.")
-    st.subheader("7. Review with ChatGPT")
+    opportunities = None
+
+    st.subheader("7. Goalie workload and IR opportunities")
+
+    if enhanced is not None and gm and 0 <= age <= 30:
+        try:
+            from roster_opportunities import (
+                build_roster_opportunities,
+            )
+
+            opportunities = build_roster_opportunities(
+                players,
+                load_json("player_intelligence.json"),
+                gm,
+                str(gm_date),
+            )
+
+            with st.expander("Goalie workload review"):
+                st.caption(
+                    "Estimated workload, not confirmed starts."
+                )
+
+                workload = opportunities["goalie_workload"]
+
+                if workload:
+                    columns = [
+                        "name",
+                        "rostered",
+                        "starts_last_30",
+                        "team_games_next_14",
+                        "estimated_starts_next_14",
+                        "schedule_complete",
+                        "season_gaa",
+                        "season_sv",
+                    ]
+
+                    st.dataframe(
+                        pd.DataFrame(workload)[columns],
+                        hide_index=True,
+                        width="stretch",
+                    )
+
+                comparisons = [
+                    item for item in
+                    opportunities["goalie_comparisons"]
+                    if item["decision"] == "WORKLOAD REVIEW"
+                ]
+
+                if comparisons:
+                    st.dataframe(
+                        pd.DataFrame(comparisons[:10]),
+                        hide_index=True,
+                        width="stretch",
+                    )
+                elif not workload or not all(
+                    item["schedule_complete"]
+                    for item in workload
+                ):
+                    st.warning(
+                        "Workload analysis incomplete. "
+                        "Refresh player intelligence "
+                        "to extend schedule coverage."
+                    )
+
+                elif not opportunities["goalie_comparisons"]:
+                    st.warning(
+                        "Insufficient workload estimates "
+                        "for a replacement comparison."
+                    )
+
+                else:
+                    st.info(
+                        "No workload upgrade identified "
+                        "among evaluated goalies."
+                    )
+
+            ir = opportunities["injury_stashes"]
+
+            st.write(
+                f"Available IR slots: "
+                f"{ir['available_slots']}"
+            )
+
+            if ir["candidates"]:
+                st.warning(
+                    "Potential IR stashes identified. "
+                    "Review eligibility before adding."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(ir["candidates"])[[
+                        "name",
+                        "status",
+                        "season_games",
+                        "recent_games",
+                        "decision",
+                    ]],
+                    hide_index=True,
+                    width="stretch",
+                )
+            else:
+                st.info("No IR stash candidates identified.")
+
+            with st.expander("Opportunity analysis limitations"):
+                st.write(opportunities["limitations"])
+
+        except Exception as exc:
+            opportunities = None
+            st.warning(
+                f"Opportunity analysis unavailable: {exc}"
+            )
+    else:
+        st.info(
+            "Generate fresh GM recommendations and "
+            "rebuild enhanced analysis first."
+        )
+
+    st.subheader("8. Review with ChatGPT")
     report.append("Limitations: enhanced scenarios are advisory; season-long forecasting, live lineup caps and transaction eligibility require review.")
     report.append(json.dumps({"standings": standings, "categories": league["category_opportunities"],
         "my_skaters": my_skaters, "my_goalies": my_goalies, "games_usage": gm_usage,
         "daily": gm, "transaction_candidates": candidates[:15],
         "season_forecast": forecast, "goalie_acquisition": acquisition,
+        "roster_opportunities": opportunities,
         "enhanced_transactions": enhanced, "dynamic_strategy": strategy, "goalie_optimization": goalie_plan,
         "available_skaters": sorted(available_skaters,key=lambda p:p["score"],reverse=True)[:25],
         "available_goalies": sorted([p for p in players["goalies"] if p.get("available")],key=lambda p:p.get("wins") or 0,reverse=True)[:20]}, indent=2, default=str))
