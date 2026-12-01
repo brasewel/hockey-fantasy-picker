@@ -12,6 +12,7 @@ PIPELINE = [
     ("Analyze league standings", "league_analyzer.py"),
     ("Evaluate players", "player_analyzer.py"),
     ("Evaluate transactions", "transaction_simulator.py"),
+    ("Collect player intelligence", "player_intelligence.py"),
 ]
 
 
