@@ -184,6 +184,7 @@ tabs = st.tabs([
     "Daily Lineup",
     "Trade Intelligence",
     "Sustainable Roster",
+    "IR Intelligence",
 ])
 
 my_skaters = [
@@ -1057,3 +1058,10 @@ with tabs[9]:
     from waiver_dashboard import render_waiver_dashboard
 
     render_waiver_dashboard()
+
+
+# IR STASH INTELLIGENCE
+with tabs[10]:
+    from ir_dashboard import render_ir_dashboard
+
+    render_ir_dashboard(str(gm_date))

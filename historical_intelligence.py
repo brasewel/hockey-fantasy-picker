@@ -439,10 +439,65 @@ def build_waiver_targets(analysis, ownership):
     return targets
 
 
+
+def build_ir_targets(analysis, ownership):
+    """Load validated injured skater research targets."""
+
+    from ir_intelligence import (
+        fingerprints,
+        eligible_ir_skater,
+    )
+
+    result = load_json("ir_intelligence.json")
+
+    if result.get("source_hashes") != fingerprints(
+        result["date"]
+    ):
+        raise RuntimeError(
+            "IR research is outdated. Rebuild analysis."
+        )
+
+    skaters = {
+        player["player_key"]: player
+        for player in analysis["skaters"]
+    }
+
+    targets = {}
+
+    for row in result["historical_collection_targets"]:
+        key = row["player_key"]
+        player = skaters.get(key)
+
+        if player is None or not eligible_ir_skater(
+            player, ownership
+        ):
+            raise RuntimeError(
+                f"IR target no longer eligible: {key}"
+            )
+
+        targets[key] = player
+
+    if len(targets) > 5:
+        raise RuntimeError(
+            "IR research budget exceeded."
+        )
+
+    return targets
+
+
 def collect(
     max_players=DEFAULT_MAX_PLAYERS,
     waiver_mode=False,
+    ir_mode=False,
 ):
+    if waiver_mode and ir_mode:
+        raise ValueError("Conflicting collection modes.")
+
+    if ir_mode and not 1 <= max_players <= 5:
+        raise ValueError(
+            "IR collection permits 1 to 5 players."
+        )
+
     ownership = load_json(
         "collection_validation.json"
     )
@@ -467,7 +522,11 @@ def collect(
         intelligence["season"]
     )
 
-    if waiver_mode:
+    if ir_mode:
+        targets = build_ir_targets(
+            analysis, ownership
+        )
+    elif waiver_mode:
         targets = build_waiver_targets(
             analysis, ownership
         )
@@ -497,7 +556,8 @@ def collect(
 
     print(
         "Collection mode:",
-        "WAIVER WATCHLIST" if waiver_mode
+        "IR RESEARCH" if ir_mode
+        else "WAIVER WATCHLIST" if waiver_mode
         else "ROSTER AND TRADES",
     )
 
@@ -684,11 +744,24 @@ def main():
         help="Collect historical waiver watchlist targets.",
     )
 
+    parser.add_argument(
+        "--collect-ir",
+        action="store_true",
+        help="Collect historical injured skater records.",
+    )
+
     args = parser.parse_args()
 
-    if args.collect and args.collect_waivers:
+    if sum((
+        args.collect,
+        args.collect_waivers,
+        args.collect_ir,
+    )) > 1:
+        parser.error("Choose one collection mode.")
+
+    if args.collect_ir and not 1 <= args.max_players <= 5:
         parser.error(
-            "Choose either --collect or --collect-waivers."
+            "IR collection requires --max-players 1 to 5."
         )
 
     if not 1 <= args.max_players <= 50:
@@ -696,11 +769,12 @@ def main():
             "--max-players must be between 1 and 50."
         )
 
-    if args.collect or args.collect_waivers:
+    if args.collect or args.collect_waivers or args.collect_ir:
         with refresh_lock():
             collect(
                 args.max_players,
                 waiver_mode=args.collect_waivers,
+                ir_mode=args.collect_ir,
             )
     else:
         show_status()

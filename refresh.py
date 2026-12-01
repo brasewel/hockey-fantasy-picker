@@ -234,6 +234,19 @@ def validate_refresh_outputs(target_date):
         flush=True,
     )
 
+    from ir_refresh import ensure_ir_analysis
+
+    if trade_status != "UNAVAILABLE":
+        ir_status = ensure_ir_analysis(target_date)
+    else:
+        ir_status = "UNAVAILABLE"
+
+    print(
+        "IR analysis status:",
+        ir_status,
+        flush=True,
+    )
+
 
 
 def refresh_enhanced(target_date=None):
