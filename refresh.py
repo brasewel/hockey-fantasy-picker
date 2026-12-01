@@ -43,7 +43,7 @@ def run(script, *args):
     subprocess.run([sys.executable, str(BASE_DIR / script), *args], cwd=BASE_DIR, check=True)
 
 
-def refresh_enhanced(target_date=None):
+def _refresh_enhanced(target_date=None):
     from category_strategy import build_category_strategy
     from games_limits import remaining_games
     MANIFEST.unlink(missing_ok=True)
@@ -74,7 +74,7 @@ def load_enhanced(target_date):
     return read('guarded_transactions.json'), read('category_strategy.json')
 
 
-def refresh_data(on_progress=None, target_date=None):
+def _refresh_data(on_progress=None, target_date=None):
     MANIFEST.unlink(missing_ok=True)
     total = len(PIPELINE) + 1
     for index, (description, script) in enumerate(PIPELINE, 1):
@@ -84,7 +84,7 @@ def refresh_data(on_progress=None, target_date=None):
         run(script)
     if on_progress:
         on_progress(total, total, 'Enhanced roster analysis')
-    refresh_enhanced(target_date)
+    _refresh_enhanced(target_date)
     print('Refresh pipeline finished.', flush=True)
 
 
@@ -106,11 +106,11 @@ def load_daily_snapshot(target_date):
     return None
 
 
-def refresh_mode(mode, target_date):
+def _refresh_mode(mode, target_date):
     if mode == 'full':
-        refresh_data(target_date=target_date)
+        _refresh_data(target_date=target_date)
     elif mode == 'cached':
-        refresh_enhanced(target_date)
+        _refresh_enhanced(target_date)
     elif mode == 'quick':
         # Daily network calls are performed by the dashboard only.
         # Never escalate to a full collection implicitly.
@@ -130,7 +130,7 @@ def refresh_mode(mode, target_date):
                 flush=True,
             )
 
-            refresh_enhanced(target_date)
+            _refresh_enhanced(target_date)
 
             load_enhanced(target_date)
 
@@ -140,6 +140,78 @@ def refresh_mode(mode, target_date):
             )
     else:
         raise ValueError('Unknown refresh mode')
+
+
+
+
+# Protected public refresh entry points.
+from refresh_safety import (
+    protected_refresh,
+    validate_json_files,
+)
+
+
+def resolve_target_date(target_date=None):
+    if target_date is None:
+        return datetime.now(
+            ZoneInfo("America/Toronto")
+        ).date().isoformat()
+
+    from datetime import date
+
+    return date.fromisoformat(
+        str(target_date)
+    ).isoformat()
+
+
+def validate_refresh_outputs(target_date):
+    validate_json_files()
+    load_enhanced(target_date)
+
+
+def refresh_enhanced(target_date=None):
+    target_date = resolve_target_date(target_date)
+
+    with protected_refresh(
+        "cached",
+        target_date,
+        validator=lambda: validate_refresh_outputs(
+            target_date
+        ),
+    ):
+        return _refresh_enhanced(target_date)
+
+
+def refresh_data(on_progress=None, target_date=None):
+    target_date = resolve_target_date(target_date)
+
+    with protected_refresh(
+        "full",
+        target_date,
+        validator=lambda: validate_refresh_outputs(
+            target_date
+        ),
+    ):
+        return _refresh_data(
+            on_progress=on_progress,
+            target_date=target_date,
+        )
+
+
+def refresh_mode(mode, target_date):
+    if mode not in ("quick", "full", "cached"):
+        raise ValueError("Unknown refresh mode")
+
+    target_date = resolve_target_date(target_date)
+
+    with protected_refresh(
+        mode,
+        target_date,
+        validator=lambda: validate_refresh_outputs(
+            target_date
+        ),
+    ):
+        return _refresh_mode(mode, target_date)
 
 
 if __name__ == '__main__':
