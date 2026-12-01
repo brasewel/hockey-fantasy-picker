@@ -155,26 +155,6 @@ def main():
 
         if key not in database:
             database[key] = player.copy()
-    
-    # Reuse previously retrieved complete season records.
-    cache_path = DATA_DIR / "player_database.json"
-
-    if cache_path.exists():
-        with cache_path.open() as f:
-            cached_players = json.load(f)
-
-        reused = 0
-
-        for player in cached_players:
-            key = player.get("player_key")
-
-            if key in database and valid_season_stats(player):
-                database[key]["player_stats"] = (
-                    player["player_stats"]
-                )
-                reused += 1
-
-        print(f"Reused complete cached records: {reused}")
 
     print(f"\nUnique players: {len(database)}")
 
