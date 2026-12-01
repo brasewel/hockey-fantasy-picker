@@ -392,7 +392,57 @@ def cache_valid(record, seasons):
     )
 
 
-def collect(max_players=DEFAULT_MAX_PLAYERS):
+
+def build_waiver_targets(analysis, ownership):
+    """Load validated historical waiver collection targets."""
+
+    from waiver_watchlist import fingerprints
+
+    watchlist = load_json("waiver_watchlist.json")
+
+    if watchlist.get("source_hashes") != fingerprints():
+        raise RuntimeError(
+            "Waiver watchlist is outdated. "
+            "Rebuild cached trade and waiver analysis first."
+        )
+
+    skaters = {
+        player["player_key"]: player
+        for player in analysis["skaters"]
+    }
+
+    targets = {}
+
+    for row in watchlist["historical_collection_targets"]:
+        key = row["player_key"]
+
+        player = skaters.get(key)
+
+        if player is None:
+            raise RuntimeError(
+                f"Waiver target missing from analysis: {key}"
+            )
+
+        if (
+            key in ownership["ownership"]
+            or player.get("my_player")
+            or not player.get("available")
+            or not player.get("healthy")
+        ):
+            raise RuntimeError(
+                f"Waiver target no longer eligible: "
+                f"{player['name']}"
+            )
+
+        targets[key] = player
+
+    return targets
+
+
+def collect(
+    max_players=DEFAULT_MAX_PLAYERS,
+    waiver_mode=False,
+):
     ownership = load_json(
         "collection_validation.json"
     )
@@ -417,7 +467,12 @@ def collect(max_players=DEFAULT_MAX_PLAYERS):
         intelligence["season"]
     )
 
-    targets = build_targets(analysis, trades)
+    if waiver_mode:
+        targets = build_waiver_targets(
+            analysis, ownership
+        )
+    else:
+        targets = build_targets(analysis, trades)
 
     known_ids = {
         key: player["nhl_player_id"]
@@ -440,6 +495,12 @@ def collect(max_players=DEFAULT_MAX_PLAYERS):
     print("HISTORICAL PLAYER INTELLIGENCE")
     print("=" * 65)
 
+    print(
+        "Collection mode:",
+        "WAIVER WATCHLIST" if waiver_mode
+        else "ROSTER AND TRADES",
+    )
+
     print("Historical seasons:", seasons)
     print("Target players:", len(targets))
     print("Already cached:", len(targets) - len(pending))
@@ -459,6 +520,8 @@ def collect(max_players=DEFAULT_MAX_PLAYERS):
             f"{player['name']}",
             flush=True,
         )
+
+        nhl_id = None
 
         try:
             old_record = cache["players"].get(key, {})
@@ -615,16 +678,30 @@ def main():
         default=DEFAULT_MAX_PLAYERS,
     )
 
+    parser.add_argument(
+        "--collect-waivers",
+        action="store_true",
+        help="Collect historical waiver watchlist targets.",
+    )
+
     args = parser.parse_args()
+
+    if args.collect and args.collect_waivers:
+        parser.error(
+            "Choose either --collect or --collect-waivers."
+        )
 
     if not 1 <= args.max_players <= 50:
         parser.error(
             "--max-players must be between 1 and 50."
         )
 
-    if args.collect:
+    if args.collect or args.collect_waivers:
         with refresh_lock():
-            collect(args.max_players)
+            collect(
+                args.max_players,
+                waiver_mode=args.collect_waivers,
+            )
     else:
         show_status()
 

@@ -353,10 +353,29 @@ def preserves_coverage(roster, outgoing, incoming):
 
     replacement.append(incoming)
 
-    return (
+    if (
         filled_positions(replacement)
-        >= filled_positions(healthy_roster)
-    )
+        < filled_positions(healthy_roster)
+    ):
+        return False
+
+    # Protect position-specific depth as well as
+    # aggregate starting-slot capacity.
+    for position, capacity in STARTING_SLOTS.items():
+        before = sum(
+            position in player["positions"]
+            for player in healthy_roster
+        )
+
+        after = sum(
+            position in player["positions"]
+            for player in replacement
+        )
+
+        if min(after, capacity) < min(before, capacity):
+            return False
+
+    return True
 
 
 def evaluate_trade(
