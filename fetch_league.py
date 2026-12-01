@@ -4,7 +4,7 @@ import os
 import time
 
 from datetime import datetime, timezone
-
+from yahoo_parser import parse_teams
 from config import BASE_DIR, LEAGUE_KEY, TEAM_KEY
 from yahoo_client import YahooFantasyClient
 
@@ -55,12 +55,17 @@ def find_objects(node, required_keys):
     return results
 
 
+
 def fetch_all_available_players():
     print("\nFetching available players...")
 
     players = {}
     start = 0
     page_size = 25
+
+    # Remove old waiver pages before collecting fresh data.
+    for old_page in DATA_DIR.glob("available_page_*.json"):
+        old_page.unlink()
 
     while True:
         result = client.get_available_players(
@@ -133,9 +138,12 @@ def main():
     teams_data = client.get_teams(LEAGUE_KEY)
     save_json("teams.json", teams_data)
 
-    teams = find_objects(
-        teams_data, ["team_key", "name"]
-    )
+    teams = parse_teams(teams_data)
+
+    if len(teams) != 10:
+        raise RuntimeError(
+            f"Expected 10 teams, found {len(teams)}"
+        )
 
     unique_teams = {
         team["team_key"]: team for team in teams
@@ -147,21 +155,8 @@ def main():
     my_roster = client.get_roster(TEAM_KEY)
     save_json("my_roster.json", my_roster)
 
-    print("\nFetching all competitors' rosters...")
-
-    for team_key, team in unique_teams.items():
-        print(f"  Team: {team['name']}")
-
-        roster = client.get_roster(team_key)
-
-        team_id = team_key.split(".")[-1]
-
-        save_json(
-            f"roster_team_{team_id}.json",
-            roster,
-        )
-
-        time.sleep(0.5)
+    # Competitor rosters are collected by
+    # complete_collection.py.
 
     print("\nFetching team season statistics...")
 
