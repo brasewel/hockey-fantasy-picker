@@ -324,6 +324,10 @@ def run(mode="report", target_date=None):
 
 def main():
     from gm_run_health import begin_run, finish_run
+    from gm_interruptions import (
+        GMInterrupted,
+        graceful_interruptions,
+    )
 
     parser = argparse.ArgumentParser(
         description="Headless Fantasy Hockey GM"
@@ -352,12 +356,13 @@ def main():
             target_date,
         )
 
-        exit_code = run(
-            mode=args.mode,
-            target_date=target_date,
-        )
+        with graceful_interruptions():
+            exit_code = run(
+                mode=args.mode,
+                target_date=target_date,
+            )
 
-    except Exception as exc:
+    except (Exception, GMInterrupted, KeyboardInterrupt) as exc:
         print(
             "GM runner failed:",
             type(exc).__name__,

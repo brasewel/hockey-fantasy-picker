@@ -49,6 +49,7 @@ TEST_MODULES = (
     "test_gm_runner",
     "test_gm_run_health",
     "test_api_emergency_guard",
+    "test_gm_interruptions",
 )
 
 
