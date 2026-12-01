@@ -1,12 +1,14 @@
-
 import json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 
 from refresh import refresh_data
+from lineup_optimizer import analyze_lineup
+from goalie_intelligence import enrich_goalies
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -69,6 +71,7 @@ if st.sidebar.button(
         refresh_data(update_progress)
         progress.progress(1.0)
         status.success("Refresh pipeline finished.")
+        st.session_state.pop("daily_analysis", None)
         st.rerun()
 
     except Exception as exc:
@@ -132,6 +135,7 @@ tabs = st.tabs([
     "Transactions",
     "Goalies",
     "Weekly Report",
+    "Daily Lineup",
 ])
 
 my_skaters = [
@@ -353,8 +357,8 @@ with tabs[4]:
     )
 
     st.info(
-        "Confirmed NHL starting-goalie integration "
-        "is not yet implemented."
+        "For date-specific starting-goalie information, open Daily Lineup "
+        "and analyze the selected date."
     )
 
 
@@ -416,3 +420,289 @@ with tabs[5]:
         file_name="weekly_report.md",
         mime="text/markdown",
     )
+
+# DAILY LINEUP INTELLIGENCE
+with tabs[6]:
+    st.subheader("Daily Lineup Intelligence")
+
+    st.caption(
+        "Fresh Yahoo roster and NHL schedule. "
+        "Player rankings use the last full refresh."
+    )
+
+    eastern_today = datetime.now(
+        ZoneInfo("America/Toronto")
+    ).date()
+
+    selected_date = st.date_input(
+        "Lineup date",
+        value=eastern_today,
+        min_value=eastern_today,
+        max_value=eastern_today + timedelta(days=7),
+        key="lineup_date",
+    )
+
+    if selected_date > eastern_today:
+        st.caption(
+            "Advance planning: injury status and goalie "
+            "availability may change before game time."
+        )
+
+    # Yahoo positional games totals are entered from its Maximum Games table.
+    limits = {"C": 168, "LW": 168, "RW": 168, "D": 336, "G": 168}
+    games_path = DATA_DIR / "games_usage.json"
+    usage = {}
+    if games_path.exists():
+        try:
+            usage = json.loads(games_path.read_text())
+        except (OSError, ValueError):
+            st.warning("Saved games usage could not be read.")
+    with st.expander("Maximum Games Tracker", expanded=True):
+        st.caption("Enter Yahoo Maximum Games totals once, then update when needed. These are manual snapshots, not live API data.")
+        with st.form("games_usage_form"):
+            snapshot_date = st.date_input("Snapshot date", value=eastern_today, max_value=eastern_today)
+            cols = st.columns(3)
+            cols[0].write("Position / maximum")
+            cols[1].write("Played")
+            cols[2].write("Projected")
+            entered = {}
+            for pos, cap in limits.items():
+                old = usage.get("positions", {}).get(pos, {})
+                cols = st.columns(3)
+                cols[0].write(f"{pos} / {cap}")
+                played = cols[1].number_input(f"{pos} played", min_value=0, value=old.get("played"), step=1, key=f"used_{pos}", label_visibility="collapsed")
+                projected = cols[2].number_input(f"{pos} projected", min_value=0, value=old.get("projected"), step=1, key=f"proj_{pos}", label_visibility="collapsed")
+                entered[pos] = {"played": played, "projected": projected}
+            if st.form_submit_button("Save games usage"):
+                if any(v["played"] is None or v["projected"] is None or v["projected"] < v["played"] for v in entered.values()):
+                    st.error("Enter all totals; projected must be at least played.")
+                else:
+                    usage = {"date": str(snapshot_date), "positions": entered}
+                    DATA_DIR.mkdir(exist_ok=True)
+                    tmp = games_path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(usage, indent=2))
+                    tmp.chmod(0o600)
+                    tmp.replace(games_path)
+                    st.success("Games usage saved locally.")
+        if usage.get("positions"):
+            st.caption(f"Snapshot: {usage.get('date', 'Unknown')}")
+            if usage.get("date") != str(eastern_today):
+                st.warning("Snapshot is not from today. Verify totals before applying changes.")
+            rows = []
+            for pos, cap in limits.items():
+                v = usage["positions"].get(pos, {})
+                if v.get("played") is None or v.get("projected") is None:
+                    continue
+                rows.append({"Position": pos, "Played": v["played"], "Remaining": max(0, cap-v["played"]), "Projected": v["projected"], "Maximum": cap, "Projected shortfall": cap-v["projected"]})
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        else:
+            st.info("No games usage entered yet. Positional limits cannot be checked.")
+
+    if st.button(
+        "Analyze Selected Lineup",
+        type="primary",
+        key="daily_lineup",
+    ):
+        try:
+            with st.spinner(
+                "Checking roster, NHL schedule and goalie starts..."
+            ):
+                daily_result = analyze_lineup(selected_date)
+                goalie_result = enrich_goalies(
+                    daily_result["goalies"], selected_date
+                )
+                daily_result["goalies"] = goalie_result["goalies"]
+                daily_result["goalie_feed"] = goalie_result
+                st.session_state["daily_analysis"] = daily_result
+
+        except Exception as exc:
+            st.session_state.pop(
+                "daily_analysis", None
+            )
+            st.error(f"Lineup analysis failed: {exc}")
+
+    daily = st.session_state.get("daily_analysis")
+
+    if daily and daily["date"] != str(selected_date):
+        daily = None
+        st.info("Click Analyze Selected Lineup to analyze this date.")
+
+    if daily:
+        st.caption(
+            f"Date: {daily['date']} | "
+            f"Generated: {daily['generated_at']}"
+        )
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "NHL Games",
+            daily["games"],
+        )
+
+        col2.metric(
+            "Proposed Lineup Changes",
+            len(daily["changes"]),
+        )
+
+        col3.metric(
+            "Injury / Availability Flags",
+            sum(
+                p["unavailable"]
+                for p in (
+                    daily["skaters"]
+                    + daily["goalies"]
+                )
+            ),
+        )
+
+        if usage.get("positions"):
+            for pos, cap in limits.items():
+                used = usage["positions"].get(pos, {}).get("played")
+                if used is not None and used >= cap:
+                    st.warning(f"{pos}: maximum reached in saved snapshot. Do not apply starts at this position without verifying Yahoo rules.")
+            st.caption("Games tracker is advisory; the optimizer does not enforce remaining games or forecast usage for the selected date.")
+
+        st.subheader("Recommended Changes")
+
+        st.warning(
+            "Check remaining positional games "
+            "and current availability before "
+            "applying lineup changes."
+        )
+
+        if not daily["changes"]:
+            st.success(
+                "HOLD — No skater lineup changes identified "
+                "by the current screening model."
+            )
+
+        else:
+            for player in daily["changes"]:
+                st.info(
+                    f"{player['name']}: "
+                    f"{player['current']} -> "
+                    f"{player['recommended']} | "
+                    f"{player['reason']}"
+                )
+
+        st.subheader("Skater Lineup")
+
+        skater_rows = [{
+            "Player": p["name"],
+            "Current": p["current"],
+            "Suggested": p["recommended"],
+            "Opponent": p["opponent"],
+            "Game Time (ET)": p["start_time"],
+            "Status": p["status"],
+            "Score": p["score"],
+            "Reason": p["reason"],
+        } for p in daily["skaters"]]
+
+        st.dataframe(
+            pd.DataFrame(skater_rows),
+            hide_index=True,
+            width="stretch",
+        )
+
+        st.subheader("Goalie Intelligence")
+
+        feed = daily.get("goalie_feed", {})
+        if feed.get("error"):
+            st.warning("Goalie feed unavailable. Verify starts manually.")
+        if feed.get("generated_at"):
+            st.caption(f"Goalie provider timestamp: {feed['generated_at']}")
+        if feed.get("warnings"):
+            st.caption("Provider reports missing projections for some games.")
+
+        def goalie_display(p):
+            if p["unavailable"]:
+                return "Injury / IR"
+            if not p["has_game"]:
+                return "No scheduled game"
+            if p.get("generated_at"):
+                try:
+                    generated = datetime.fromisoformat(p["generated_at"].replace("Z", "+00:00"))
+                    age = (datetime.now(ZoneInfo("America/Toronto")) - generated).total_seconds()
+                    if not -360 <= age <= 21600:
+                        return "STALE DATA"
+                except (ValueError, TypeError):
+                    return "DATA UNAVAILABLE"
+            return p.get("starter_status", "UNCONFIRMED")
+
+        def pct(value):
+            return f"{value:.1%}" if value is not None else "—"
+
+        def goalie_action(p):
+            if p["locked"]:
+                return "KEEP — locked"
+            if p["unavailable"]:
+                return "HOLD"
+            if not p["has_game"]:
+                return "NO GAME"
+            if goalie_display(p) in {"STALE DATA", "DATA UNAVAILABLE", "UNCONFIRMED"}:
+                return "CHECK START"
+            return p["action"]
+
+        goalie_rows = [{
+            "Goalie": p["name"],
+            "Current": p["current"],
+            "Opponent": p["opponent"],
+            "Game Time (ET)": p["start_time"],
+            "Wins": p["wins"],
+            "GAA": p["gaa"],
+            "SV%": p["sv"],
+            "Status": p["status"],
+            "Starter status": goalie_display(p),
+            "Start chance": pct(p.get("start_probability")) if goalie_display(p) not in {"STALE DATA", "DATA UNAVAILABLE", "No scheduled game", "Injury / IR"} else "—",
+            "Team win chance": pct(p.get("team_win_probability")),
+            "Projected SV%": pct(p.get("projected_sv")),
+            "Action": goalie_action(p),
+            "Reason": p.get("reason", ""),
+        } for p in daily["goalies"]]
+
+        st.dataframe(
+            pd.DataFrame(goalie_rows),
+            hide_index=True,
+            width="stretch",
+        )
+
+        st.caption(
+            "Source: NHL Fantasy Data. Confirmed means provider-reported "
+            "external confirmation; probabilities are model estimates. "
+            "Actions are advisory, not a goalie-slot or games-limit optimizer. "
+            "Reanalyze before puck drop; projections may be missing or stale."
+        )
+
+        st.link_button(
+            "Check NHL Starting Goalies",
+            "https://www.dailyfaceoff.com/starting-goalies",
+        )
+
+        st.subheader("Injury Watch")
+
+        injured = [
+            p for p in (
+                daily["skaters"]
+                + daily["goalies"]
+            )
+            if p["unavailable"]
+        ]
+
+        if injured:
+            for player in injured:
+                st.warning(
+                    f"{player['name']} — "
+                    f"{player['status']} | "
+                    f"Roster: {player['current']}"
+                )
+        else:
+            st.info(
+                "No availability flags returned "
+                "by Yahoo."
+            )
+
+        st.caption(
+            "Read-only analysis. "
+            "No Yahoo transactions performed."
+        )
