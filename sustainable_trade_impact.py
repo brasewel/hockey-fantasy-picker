@@ -35,6 +35,28 @@ PRODUCTION_CASES = {
 }
 
 
+
+def impact_fingerprints():
+    """Fingerprint all direct championship analysis inputs."""
+
+    from pathlib import Path
+
+    data_dir = Path(__file__).resolve().parent / "data"
+
+    filenames = (
+        "league_analysis.json",
+        "games_usage.json",
+        "sustainable_valuation.json",
+    )
+
+    return {
+        name: hashlib.sha256(
+            (data_dir / name).read_bytes()
+        ).hexdigest()
+        for name in filenames
+    }
+
+
 def adjusted_trade(trade, model, multiplier):
     result = deepcopy(trade)
 
@@ -311,6 +333,7 @@ def build_analysis(valuation, standings, forecast):
 def main():
     with refresh_lock():
         before = fingerprints()
+        impact_before = impact_fingerprints()
 
         ownership = load_json(
             "collection_validation.json"
@@ -348,6 +371,13 @@ def main():
             raise RuntimeError(
                 "Source data changed during analysis."
             )
+
+        if impact_fingerprints() != impact_before:
+            raise RuntimeError(
+                "Championship inputs changed during analysis."
+            )
+
+        result["impact_source_hashes"] = impact_before
 
         save_json(
             "sustainable_trade_impact.json",

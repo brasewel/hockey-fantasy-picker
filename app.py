@@ -182,6 +182,7 @@ tabs = st.tabs([
     "Goalies",
     "Weekly Report",
     "Daily Lineup",
+    "Trade Intelligence",
 ])
 
 my_skaters = [
@@ -1041,3 +1042,10 @@ with tabs[0]:
     st.text_area("Copy this report into ChatGPT", value=text_report, height=240)
     st.download_button("Download review report", text_report, file_name=f"gm-review-{gm_date}.txt")
     st.link_button("Open my Yahoo team", "https://hockey.fantasysports.yahoo.com/hockey/149425/10")
+
+
+# SUSTAINABLE TRADE INTELLIGENCE
+with tabs[8]:
+    from trade_dashboard import render_trade_dashboard
+
+    render_trade_dashboard()

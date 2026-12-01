@@ -181,7 +181,27 @@ def validate_refresh_outputs(target_date):
             + "; ".join(result["errors"])
         )
 
-    save_result(result)
+    # Preserve identical validation results so that
+    # timestamp-only changes do not invalidate caches.
+    existing = None
+
+    try:
+        existing = read("collection_validation.json")
+    except (OSError, ValueError):
+        pass
+
+    def comparable(payload):
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != "generated_at"
+        }
+
+    if (
+        not isinstance(existing, dict)
+        or comparable(existing) != comparable(result)
+    ):
+        save_result(result)
 
     print(
         "Collection validation passed:",
@@ -190,6 +210,18 @@ def validate_refresh_outputs(target_date):
         result["available_player_count"], "available players.",
         flush=True,
     )
+
+
+    from trade_refresh import ensure_trade_analysis
+
+    trade_status = ensure_trade_analysis()
+
+    print(
+        "Trade analysis status:",
+        trade_status,
+        flush=True,
+    )
+
 
 
 def refresh_enhanced(target_date=None):
