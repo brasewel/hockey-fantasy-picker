@@ -72,6 +72,7 @@ if st.sidebar.button(
         progress.progress(1.0)
         status.success("Refresh pipeline finished.")
         st.session_state.pop("daily_analysis", None)
+        st.session_state.pop("gm_daily", None)
         st.rerun()
 
     except Exception as exc:
@@ -129,6 +130,7 @@ col4.metric(
 )
 
 tabs = st.tabs([
+    "GM Recommendations",
     "Overview",
     "My Roster",
     "Waiver Scanner",
@@ -157,7 +159,7 @@ moves = transactions["recommendations"]
 
 
 # LEAGUE OVERVIEW
-with tabs[0]:
+with tabs[1]:
     st.subheader("League Standings")
 
     standings_df = pd.DataFrame([
@@ -205,7 +207,7 @@ with tabs[0]:
 
 
 # MY ROSTER
-with tabs[1]:
+with tabs[2]:
     st.subheader("Your Skaters")
 
     st.dataframe(
@@ -227,7 +229,7 @@ with tabs[1]:
 
 
 # WAIVER SCANNER
-with tabs[2]:
+with tabs[3]:
     st.subheader("Available Skaters")
 
     search = st.text_input("Search player")
@@ -271,7 +273,7 @@ with tabs[2]:
 
 
 # TRANSACTION SIMULATOR
-with tabs[3]:
+with tabs[4]:
     st.subheader("Potential Roster Improvements")
 
     st.caption(
@@ -321,7 +323,7 @@ with tabs[3]:
 
 
 # GOALIE ANALYSIS
-with tabs[4]:
+with tabs[5]:
     st.subheader("Goalie Rotation")
 
     st.dataframe(
@@ -363,7 +365,7 @@ with tabs[4]:
 
 
 # WEEKLY REPORT
-with tabs[5]:
+with tabs[6]:
     st.subheader("Weekly General Manager Report")
 
     lines = [
@@ -422,7 +424,7 @@ with tabs[5]:
     )
 
 # DAILY LINEUP INTELLIGENCE
-with tabs[6]:
+with tabs[7]:
     st.subheader("Daily Lineup Intelligence")
 
     st.caption(
@@ -706,3 +708,93 @@ with tabs[6]:
             "Read-only analysis. "
             "No Yahoo transactions performed."
         )
+
+
+# CONSOLIDATED READ-ONLY GM REPORT
+with tabs[0]:
+    st.subheader("GM Recommendations")
+    st.caption("Review here, then make approved changes manually in Yahoo.")
+    now = datetime.now(ZoneInfo("America/Toronto"))
+    gm_date = st.date_input("Recommendation date", value=now.date(),
+                            min_value=now.date(), max_value=now.date()+timedelta(days=7), key="gm_date")
+    if st.button("Generate GM recommendations", type="primary"):
+        st.session_state.pop("gm_daily", None)
+        try:
+            with st.spinner("Checking current roster, schedule and goalie starts..."):
+                result = analyze_lineup(gm_date)
+                feed = enrich_goalies(result["goalies"], gm_date)
+                result["goalies"] = feed["goalies"]
+                result["goalie_feed"] = feed
+                st.session_state["gm_daily"] = result
+        except Exception as exc:
+            st.error(f"Analysis failed: {exc}")
+    gm = st.session_state.get("gm_daily")
+    if gm and gm["date"] != str(gm_date):
+        gm = None
+    report = [f"# GM review: {gm_date}", f"League rank {rank}/{len(standings)}, points {points}, gap {gap}",
+              f"League analysis file timestamp: {updated}", "Read-only; review before acting."]
+    st.subheader("1. Lineup instructions")
+    if not gm:
+        st.info("Generate recommendations for the selected date first.")
+    else:
+        age = (now - datetime.fromisoformat(gm["generated_at"])).total_seconds()/60
+        if age > 30:
+            st.warning("Lineup snapshot is over 30 minutes old. Generate again before acting.")
+        report.append(f"Lineup generated: {gm['generated_at']}")
+        if not gm["changes"]:
+            st.info("HOLD — no skater changes identified by screening.")
+            report.append("HOLD — no skater changes identified by screening.")
+        for p in sorted(gm["changes"], key=lambda p: p["recommended"] != "BN"):
+            line = f"{p['name']}: {p['current']} -> {p['recommended']} ({p['reason']})"
+            st.checkbox(line, key=f"gm_move_{gm['generated_at']}_{p['player_key']}")
+            report.append(line)
+        st.caption("Apply swaps together; verify locks, eligibility and remaining games in Yahoo.")
+    st.subheader("2. Goalie instructions")
+    if gm:
+        if gm.get("goalie_feed", {}).get("error"):
+            st.warning("Goalie feed unavailable. Verify starters manually.")
+        for g in gm["goalies"]:
+            line = f"{g['name']}: {g['action']} — {g['reason']}"
+            st.write(line)
+            report.append(line)
+        st.caption("Review START/BENCH candidates manually; goalie slot allocation is not yet optimized.")
+    st.subheader("3. Roster decisions")
+    current_names = {p["name"] for p in my_skaters}
+    available_names = {p["name"] for p in available_skaters if p.get("healthy")}
+    candidates = [m for m in moves if m["drop"] in current_names and m["add"] in available_names]
+    if gm:
+        live_names = {p["name"] for p in gm["skaters"]}
+        if live_names != current_names:
+            st.warning("Roster differs from stored analysis. Refresh Yahoo data before reviewing transactions.")
+            candidates = []
+    if candidates:
+        st.warning("REVIEW — screening candidates only. Do not execute without checking current availability, role and schedule.")
+        for m in candidates[:5]:
+            st.write(f"Add {m['add']} / Drop {m['drop']} — screening gain {m['score_gain']:+.2f}")
+            st.write(m["category_changes"])
+    else:
+        st.info("No validated swap to propose from this snapshot. HOLD pending review; not proof that no improvement exists.")
+    st.subheader("4. Category strategy")
+    for c in sorted(league["category_opportunities"], key=lambda c:c["roto_points"]):
+        st.write(f"{c['category']}: {c['roto_points']}/10 — current {c['current_value']}")
+    try:
+        gm_usage = load_json("games_usage.json")
+    except (OSError, ValueError):
+        gm_usage = {}
+    if gm_usage:
+        st.caption(f"Manual games snapshot: {gm_usage.get('date')}")
+        for pos, cap in {"C":168,"LW":168,"RW":168,"D":336,"G":168}.items():
+            v = gm_usage.get("positions", {}).get(pos, {})
+            if isinstance(v.get("played"), (int,float)) and isinstance(v.get("projected"), (int,float)):
+                st.write(f"{pos}: {cap-v['played']} remaining; {cap-v['projected']} projected shortfall")
+    st.subheader("5. Review with ChatGPT")
+    report.append("Limitations: historical screening, no future utilization forecast or enforced games limits; verify freshness and availability.")
+    report.append(json.dumps({"standings": standings, "categories": league["category_opportunities"],
+        "my_skaters": my_skaters, "my_goalies": my_goalies, "games_usage": gm_usage,
+        "daily": gm, "transaction_candidates": candidates[:15],
+        "available_skaters": sorted(available_skaters,key=lambda p:p["score"],reverse=True)[:25],
+        "available_goalies": sorted([p for p in players["goalies"] if p.get("available")],key=lambda p:p.get("wins") or 0,reverse=True)[:20]}, indent=2, default=str))
+    text_report = "\n\n".join(report)
+    st.text_area("Copy this report into ChatGPT", value=text_report, height=240)
+    st.download_button("Download review report", text_report, file_name=f"gm-review-{gm_date}.txt")
+    st.link_button("Open my Yahoo team", "https://hockey.fantasysports.yahoo.com/hockey/149425/10")
