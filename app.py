@@ -183,6 +183,7 @@ tabs = st.tabs([
     "Weekly Report",
     "Daily Lineup",
     "Trade Intelligence",
+    "Sustainable Roster",
 ])
 
 my_skaters = [
@@ -1049,3 +1050,10 @@ with tabs[8]:
     from trade_dashboard import render_trade_dashboard
 
     render_trade_dashboard()
+
+
+# SUSTAINABLE ROSTER INTELLIGENCE
+with tabs[9]:
+    from waiver_dashboard import render_waiver_dashboard
+
+    render_waiver_dashboard()

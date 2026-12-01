@@ -109,10 +109,9 @@ def load_daily_snapshot(target_date):
 def _refresh_mode(mode, target_date):
     if mode == 'full':
         _refresh_data(target_date=target_date)
-    elif mode == 'cached':
-        _refresh_enhanced(target_date)
-    elif mode == 'quick':
-        # Daily network calls are performed by the dashboard only.
+    elif mode in ('cached', 'quick'):
+        # Reuse valid enhanced analysis in both modes.
+        # Rebuild locally only when validation fails.
         # Never escalate to a full collection implicitly.
         for name in ('league_analysis.json', 'player_analysis.json', 'transaction_analysis.json'):
             read(name)
@@ -219,6 +218,19 @@ def validate_refresh_outputs(target_date):
     print(
         "Trade analysis status:",
         trade_status,
+        flush=True,
+    )
+
+    from waiver_refresh import ensure_waiver_analysis
+
+    if trade_status != "UNAVAILABLE":
+        waiver_status = ensure_waiver_analysis()
+    else:
+        waiver_status = "UNAVAILABLE"
+
+    print(
+        "Waiver analysis status:",
+        waiver_status,
         flush=True,
     )
 

@@ -175,6 +175,109 @@ def compare_goalie_workload(rows):
     )
 
 
+
+def load_roster_capacity():
+    """Read verified Yahoo roster position capacities."""
+
+    import json
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parent
+        / "data"
+        / "league_settings.json"
+    )
+
+    settings = json.loads(path.read_text())
+
+    positions = (
+        settings["fantasy_content"]
+        ["league"][1]
+        ["settings"][0]
+        ["roster_positions"]
+    )
+
+    capacity = {}
+
+    for entry in positions:
+        row = entry["roster_position"]
+        position = row["position"]
+        count = int(row["count"])
+
+        if count < 0 or position in capacity:
+            raise ValueError(
+                "Invalid roster position configuration."
+            )
+
+        capacity[position] = count
+
+    if not capacity:
+        raise ValueError("Roster capacity unavailable.")
+
+    return capacity
+
+
+def assess_ir_capacity(daily, capacity):
+    """Assess cached IR and active roster occupancy."""
+
+    roster = (
+        daily.get("skaters", [])
+        + daily.get("goalies", [])
+    )
+
+    ir_positions = {"IR", "IR+"}
+
+    ir_capacity = sum(
+        capacity.get(position, 0)
+        for position in ir_positions
+    )
+
+    active_capacity = sum(
+        count
+        for position, count in capacity.items()
+        if position not in ir_positions
+    )
+
+    counts = {}
+
+    for player in roster:
+        position = player.get("current")
+
+        if position not in capacity:
+            raise ValueError(
+                f"Unknown roster assignment: {position}"
+            )
+
+        counts[position] = counts.get(position, 0) + 1
+
+    if any(
+        count > capacity[position]
+        for position, count in counts.items()
+    ):
+        raise ValueError(
+            "Roster assignments exceed league capacity."
+        )
+
+    occupied_ir = sum(
+        counts.get(position, 0)
+        for position in ir_positions
+    )
+
+    occupied_active = len(roster) - occupied_ir
+
+    return {
+        "ir_capacity": ir_capacity,
+        "ir_occupied": occupied_ir,
+        "available_slots": ir_capacity - occupied_ir,
+        "active_capacity": active_capacity,
+        "active_occupied": occupied_active,
+        "active_vacancies":
+            active_capacity - occupied_active,
+        "direct_to_ir_verified": False,
+        "acquisition_requires_review": True,
+    }
+
+
 def injury_stashes(players, intelligence, daily):
     if not daily:
         return {
@@ -183,17 +286,19 @@ def injury_stashes(players, intelligence, daily):
             "candidates": [],
         }
 
-    roster = (
-        daily.get("skaters", [])
-        + daily.get("goalies", [])
-    )
+    try:
+        capacity = load_roster_capacity()
+        occupancy = assess_ir_capacity(daily, capacity)
 
-    occupied = sum(
-        p.get("current") in ("IR", "IR+")
-        for p in roster
-    )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {
+            "decision": "VERIFY ROSTER SETTINGS",
+            "available_slots": None,
+            "candidates": [],
+            "reason": str(exc),
+        }
 
-    available_slots = max(0, 2 - occupied)
+    available_slots = occupancy["available_slots"]
 
     candidates = []
 
@@ -248,7 +353,7 @@ def injury_stashes(players, intelligence, daily):
         "decision": (
             "IR REVIEW" if candidates else "HOLD"
         ),
-        "available_slots": available_slots,
+        **occupancy,
         "candidates": candidates,
     }
 
