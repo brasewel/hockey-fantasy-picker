@@ -31,6 +31,10 @@ TEST_MODULES = (
     "test_goalie_stress",
     "test_goalie_recovery",
     "test_goalie_refresh",
+    "test_gm_action_center",
+    "test_gm_action_loader",
+    "test_gm_action_safety",
+    "test_gm_daily_goalies",
 )
 
 

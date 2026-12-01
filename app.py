@@ -174,7 +174,7 @@ col4.metric(
 )
 
 tabs = st.tabs([
-    "GM Recommendations",
+    "GM Action Center",
     "Overview",
     "My Roster",
     "Waiver Scanner",
@@ -764,291 +764,296 @@ with tabs[7]:
 
 # CONSOLIDATED READ-ONLY GM REPORT
 with tabs[0]:
-    st.subheader("GM Recommendations")
-    st.caption("Review here, then make approved changes manually in Yahoo.")
-    now = datetime.now(ZoneInfo("America/Toronto"))
-    st.caption(
-        f"Recommendation date: {gm_date}"
-    )
-    with st.expander("Advanced refresh options"):
-        if st.button("Generate GM recommendations", type="primary"):
-            st.session_state.pop("gm_daily", None)
-            try:
-                with st.spinner("Checking current roster, schedule and goalie starts..."):
-                    result = analyze_lineup(gm_date)
-                    feed = enrich_goalies(result["goalies"], gm_date)
-                    result["goalies"] = feed["goalies"]
-                    result["goalie_feed"] = feed
-                    st.session_state["gm_daily"] = result
-            except Exception as exc:
-                st.error(f"Analysis failed: {exc}")
-        if st.button("Rebuild enhanced roster analysis"):
-            try:
-                with st.spinner("Rebuilding projections and roster scenarios..."):
-                    refresh_enhanced(str(gm_date))
-                st.success("Enhanced analysis rebuilt.")
-            except Exception as exc:
-                st.error(f"Enhanced analysis failed: {exc}")
-    gm = st.session_state.get("gm_daily")
-    if gm and gm["date"] != str(gm_date):
-        gm = None
-    report = [f"# GM review: {gm_date}", f"League rank {rank}/{len(standings)}, points {points}, gap {gap}",
-              f"League analysis file timestamp: {updated}", "Read-only; review before acting."]
-    st.subheader("1. Lineup instructions")
-    if not gm:
-        st.info("Generate recommendations for the selected date first.")
-    else:
-        age = (
-            datetime.now(ZoneInfo("America/Toronto"))
-            - datetime.fromisoformat(gm["generated_at"])
-        ).total_seconds() / 60
-        if not 0 <= age <= 30:
-            st.warning("Lineup snapshot is over 30 minutes old. Generate again before acting.")
-        report.append(f"Lineup generated: {gm['generated_at']}")
-        if not gm["changes"]:
-            st.info("HOLD — no skater changes identified by screening.")
-            report.append("HOLD — no skater changes identified by screening.")
-        for p in sorted(gm["changes"], key=lambda p: p["recommended"] != "BN"):
-            line = f"{p['name']}: {p['current']} -> {p['recommended']} ({p['reason']})"
-            st.checkbox(line, key=f"gm_move_{gm['generated_at']}_{p['player_key']}")
-            report.append(line)
-        st.caption("Apply swaps together; verify locks, eligibility and remaining games in Yahoo.")
-    goalie_plan = None
-    st.subheader("2. Goalie instructions")
-    if gm:
-        if gm.get("goalie_feed", {}).get("error"):
-            st.warning("Goalie feed unavailable. Verify starters manually.")
-        try:
-            if not 0 <= age <= 30 or gm.get("goalie_feed", {}).get("error"):
-                raise ValueError("Refresh lineup and goalie feed first.")
-            goalie_plan = optimize_goalies(standings, gm["goalies"])
-            st.caption("Combination assessment: " + goalie_plan["decision"])
-        except Exception as exc:
-            st.warning(f"Goalie combination analysis unavailable: {exc}")
-        optimized = {g["name"]: g for g in (goalie_plan or {}).get("recommendations", [])}
-        rows = []
-        for g in gm["goalies"]:
-            item = optimized.get(g["name"], {})
-            action = item.get("action", g["action"])
+    from gm_action_dashboard import render_gm_action_dashboard
+
+    render_gm_action_dashboard(str(gm_date))
+
+    with st.expander("Detailed GM analytical report"):
+        st.subheader("GM Recommendations")
+        st.caption("Review here, then make approved changes manually in Yahoo.")
+        now = datetime.now(ZoneInfo("America/Toronto"))
+        st.caption(
+            f"Recommendation date: {gm_date}"
+        )
+        with st.expander("Advanced refresh options"):
+            if st.button("Generate GM recommendations", type="primary"):
+                st.session_state.pop("gm_daily", None)
+                try:
+                    with st.spinner("Checking current roster, schedule and goalie starts..."):
+                        result = analyze_lineup(gm_date)
+                        feed = enrich_goalies(result["goalies"], gm_date)
+                        result["goalies"] = feed["goalies"]
+                        result["goalie_feed"] = feed
+                        st.session_state["gm_daily"] = result
+                except Exception as exc:
+                    st.error(f"Analysis failed: {exc}")
+            if st.button("Rebuild enhanced roster analysis"):
+                try:
+                    with st.spinner("Rebuilding projections and roster scenarios..."):
+                        refresh_enhanced(str(gm_date))
+                    st.success("Enhanced analysis rebuilt.")
+                except Exception as exc:
+                    st.error(f"Enhanced analysis failed: {exc}")
+        gm = st.session_state.get("gm_daily")
+        if gm and gm["date"] != str(gm_date):
+            gm = None
+        report = [f"# GM review: {gm_date}", f"League rank {rank}/{len(standings)}, points {points}, gap {gap}",
+                  f"League analysis file timestamp: {updated}", "Read-only; review before acting."]
+        st.subheader("1. Lineup instructions")
+        if not gm:
+            st.info("Generate recommendations for the selected date first.")
+        else:
+            age = (
+                datetime.now(ZoneInfo("America/Toronto"))
+                - datetime.fromisoformat(gm["generated_at"])
+            ).total_seconds() / 60
             if not 0 <= age <= 30:
-                action = "REFRESH BEFORE ACTING"
-            reason = item.get("reason", g["reason"])
-            rows.append({"Player": g["name"], "Action": action, "Reason": reason})
-            report.append(f"{g['name']}: {action} — {reason}")
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-        st.caption("Advisory only; verify starters, locks and remaining games in Yahoo.")
-    st.subheader("3. Roster decisions")
-    st.caption("Season and waiver analysis uses cached data; verify availability before any transaction.")
-    current_names = {p["name"] for p in my_skaters}
-    available_names = {p["name"] for p in available_skaters if p.get("healthy")}
-    candidates = [m for m in moves if m["drop"] in current_names and m["add"] in available_names]
-    if gm:
-        live_names = {p["name"] for p in gm["skaters"]}
-        if live_names != current_names:
-            st.warning("Roster differs from stored analysis. Refresh Yahoo data before reviewing transactions.")
-            candidates = []
-    enhanced = None
-    strategy = None
-    st.info("HOLD pending review — no automatic add/drop instructions.")
-    try:
-        from refresh import load_enhanced
-        enhanced, strategy = load_enhanced(str(gm_date))
-        if gm and (live_names != current_names or {p["name"] for p in gm["goalies"]} != {p["name"] for p in my_goalies}):
-            raise ValueError("Live roster differs from stored analysis.")
-        st.caption("Schedule-adjusted watchlist; utility is not projected roto points.")
-        priority = enhanced["priority_candidates"]
-        if not priority:
-            st.success("No priority permanent roster upgrades identified.")
-        for m in priority:
-            st.write(f"REVIEW: Add {m['add']} / Drop {m['drop']}")
-            st.caption(f"Net roster starts: {m['starts_gained']:+d} over 14 days. Not projected roto points.")
-            with st.expander("Analysis and risks"):
-                st.write(m["reasons"])
-                st.write(m["risks"])
-        with st.expander("Protected core players"):
-            st.write(", ".join(enhanced["protected_players"]))
-    except Exception as exc:
-        enhanced = strategy = None
-        st.warning(f"Enhanced analysis unavailable: {exc}. Rebuild before reviewing swaps.")
-    st.subheader("4. Category strategy")
-    for c in sorted(league["category_opportunities"], key=lambda c:c["roto_points"]):
-        st.write(f"{c['category']}: {c['roto_points']}/10 — current {c['current_value']}")
-    if strategy:
-        for name in strategy["priority_order"]:
-            item = strategy["categories"][name]
-            st.write(f"{name}: {item['strategy']} — priority {item['priority']}")
-    try:
-        gm_usage = load_json("games_usage.json")
-    except (OSError, ValueError):
-        gm_usage = {}
-    if gm_usage:
-        st.caption(f"Manual games snapshot: {gm_usage.get('date')}")
-        for pos, cap in {"C":168,"LW":168,"RW":168,"D":336,"G":168}.items():
-            v = gm_usage.get("positions", {}).get(pos, {})
-            if isinstance(v.get("played"), (int,float)) and isinstance(v.get("projected"), (int,float)):
-                st.write(f"{pos}: {cap-v['played']} remaining; {cap-v['projected']} projected shortfall")
-    st.subheader("5. Championship outlook")
-    forecast = acquisition = None
-    if enhanced is not None:
+                st.warning("Lineup snapshot is over 30 minutes old. Generate again before acting.")
+            report.append(f"Lineup generated: {gm['generated_at']}")
+            if not gm["changes"]:
+                st.info("HOLD — no skater changes identified by screening.")
+                report.append("HOLD — no skater changes identified by screening.")
+            for p in sorted(gm["changes"], key=lambda p: p["recommended"] != "BN"):
+                line = f"{p['name']}: {p['current']} -> {p['recommended']} ({p['reason']})"
+                st.checkbox(line, key=f"gm_move_{gm['generated_at']}_{p['player_key']}")
+                report.append(line)
+            st.caption("Apply swaps together; verify locks, eligibility and remaining games in Yahoo.")
+        goalie_plan = None
+        st.subheader("2. Goalie instructions")
+        if gm:
+            if gm.get("goalie_feed", {}).get("error"):
+                st.warning("Goalie feed unavailable. Verify starters manually.")
+            try:
+                if not 0 <= age <= 30 or gm.get("goalie_feed", {}).get("error"):
+                    raise ValueError("Refresh lineup and goalie feed first.")
+                goalie_plan = optimize_goalies(standings, gm["goalies"])
+                st.caption("Combination assessment: " + goalie_plan["decision"])
+            except Exception as exc:
+                st.warning(f"Goalie combination analysis unavailable: {exc}")
+            optimized = {g["name"]: g for g in (goalie_plan or {}).get("recommendations", [])}
+            rows = []
+            for g in gm["goalies"]:
+                item = optimized.get(g["name"], {})
+                action = item.get("action", g["action"])
+                if not 0 <= age <= 30:
+                    action = "REFRESH BEFORE ACTING"
+                reason = item.get("reason", g["reason"])
+                rows.append({"Player": g["name"], "Action": action, "Reason": reason})
+                report.append(f"{g['name']}: {action} — {reason}")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            st.caption("Advisory only; verify starters, locks and remaining games in Yahoo.")
+        st.subheader("3. Roster decisions")
+        st.caption("Season and waiver analysis uses cached data; verify availability before any transaction.")
+        current_names = {p["name"] for p in my_skaters}
+        available_names = {p["name"] for p in available_skaters if p.get("healthy")}
+        candidates = [m for m in moves if m["drop"] in current_names and m["add"] in available_names]
+        if gm:
+            live_names = {p["name"] for p in gm["skaters"]}
+            if live_names != current_names:
+                st.warning("Roster differs from stored analysis. Refresh Yahoo data before reviewing transactions.")
+                candidates = []
+        enhanced = None
+        strategy = None
+        st.info("HOLD pending review — no automatic add/drop instructions.")
         try:
-            from refresh import load_enhanced, read
-            load_enhanced(str(gm_date))
-            forecast = read("season_forecast.json")
-            acquisition = read("goalie_acquisition.json")
-            st.caption(f"Season snapshot: {forecast['snapshot_date']}. Conditional scenarios, not win probabilities.")
-            st.dataframe(pd.DataFrame([
-                {"Scenario": v["description"], "Rank": v["projected_rank"], "Roto points": v["projected_points"]}
-                for v in forecast["scenarios"].values()
-            ]), hide_index=True, width="stretch")
-            sensitivity = forecast["sensitivity"]
-            st.dataframe(pd.DataFrame(sensitivity["summaries"]), hide_index=True, width="stretch")
-            st.caption("Best tested theoretical extra goalie games: " + str(sensitivity["preferred_tested_target"]["extra_goalie_games"]) + ". Not a guaranteed achievable workload.")
-            st.subheader("6. Goalie acquisition review")
-            st.write(acquisition["roster_decision"])
-            st.caption("Equal-workload replacement scenarios only; future starts are not verified.")
-            rows = [{"Add": m["add"], "Drop": m["drop"], "Average roto gain": m["average_normal_roto_gain"], "Worst gain": m["worst_roto_gain"], "Decision": m["decision"]} for m in acquisition["transactions"][:10]]
-            if rows:
-                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-            with st.expander("Forecast and acquisition limitations"):
-                st.write(forecast["limitations"] + sensitivity["limitations"] + acquisition["limitations"])
+            from refresh import load_enhanced
+            enhanced, strategy = load_enhanced(str(gm_date))
+            if gm and (live_names != current_names or {p["name"] for p in gm["goalies"]} != {p["name"] for p in my_goalies}):
+                raise ValueError("Live roster differs from stored analysis.")
+            st.caption("Schedule-adjusted watchlist; utility is not projected roto points.")
+            priority = enhanced["priority_candidates"]
+            if not priority:
+                st.success("No priority permanent roster upgrades identified.")
+            for m in priority:
+                st.write(f"REVIEW: Add {m['add']} / Drop {m['drop']}")
+                st.caption(f"Net roster starts: {m['starts_gained']:+d} over 14 days. Not projected roto points.")
+                with st.expander("Analysis and risks"):
+                    st.write(m["reasons"])
+                    st.write(m["risks"])
+            with st.expander("Protected core players"):
+                st.write(", ".join(enhanced["protected_players"]))
         except Exception as exc:
-            forecast = acquisition = None
-            st.warning(f"Championship analysis unavailable: {exc}. Rebuild enhanced analysis.")
-    else:
-        st.info("Rebuild enhanced analysis to view championship scenarios.")
-    opportunities = None
-
-    st.subheader("7. Goalie workload and IR opportunities")
-
-    if enhanced is not None and gm:
+            enhanced = strategy = None
+            st.warning(f"Enhanced analysis unavailable: {exc}. Rebuild before reviewing swaps.")
+        st.subheader("4. Category strategy")
+        for c in sorted(league["category_opportunities"], key=lambda c:c["roto_points"]):
+            st.write(f"{c['category']}: {c['roto_points']}/10 — current {c['current_value']}")
+        if strategy:
+            for name in strategy["priority_order"]:
+                item = strategy["categories"][name]
+                st.write(f"{name}: {item['strategy']} — priority {item['priority']}")
         try:
-            from roster_opportunities import (
-                build_roster_opportunities,
-            )
+            gm_usage = load_json("games_usage.json")
+        except (OSError, ValueError):
+            gm_usage = {}
+        if gm_usage:
+            st.caption(f"Manual games snapshot: {gm_usage.get('date')}")
+            for pos, cap in {"C":168,"LW":168,"RW":168,"D":336,"G":168}.items():
+                v = gm_usage.get("positions", {}).get(pos, {})
+                if isinstance(v.get("played"), (int,float)) and isinstance(v.get("projected"), (int,float)):
+                    st.write(f"{pos}: {cap-v['played']} remaining; {cap-v['projected']} projected shortfall")
+        st.subheader("5. Championship outlook")
+        forecast = acquisition = None
+        if enhanced is not None:
+            try:
+                from refresh import load_enhanced, read
+                load_enhanced(str(gm_date))
+                forecast = read("season_forecast.json")
+                acquisition = read("goalie_acquisition.json")
+                st.caption(f"Season snapshot: {forecast['snapshot_date']}. Conditional scenarios, not win probabilities.")
+                st.dataframe(pd.DataFrame([
+                    {"Scenario": v["description"], "Rank": v["projected_rank"], "Roto points": v["projected_points"]}
+                    for v in forecast["scenarios"].values()
+                ]), hide_index=True, width="stretch")
+                sensitivity = forecast["sensitivity"]
+                st.dataframe(pd.DataFrame(sensitivity["summaries"]), hide_index=True, width="stretch")
+                st.caption("Best tested theoretical extra goalie games: " + str(sensitivity["preferred_tested_target"]["extra_goalie_games"]) + ". Not a guaranteed achievable workload.")
+                st.subheader("6. Goalie acquisition review")
+                st.write(acquisition["roster_decision"])
+                st.caption("Equal-workload replacement scenarios only; future starts are not verified.")
+                rows = [{"Add": m["add"], "Drop": m["drop"], "Average roto gain": m["average_normal_roto_gain"], "Worst gain": m["worst_roto_gain"], "Decision": m["decision"]} for m in acquisition["transactions"][:10]]
+                if rows:
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+                with st.expander("Forecast and acquisition limitations"):
+                    st.write(forecast["limitations"] + sensitivity["limitations"] + acquisition["limitations"])
+            except Exception as exc:
+                forecast = acquisition = None
+                st.warning(f"Championship analysis unavailable: {exc}. Rebuild enhanced analysis.")
+        else:
+            st.info("Rebuild enhanced analysis to view championship scenarios.")
+        opportunities = None
 
-            opportunities = build_roster_opportunities(
-                players,
-                load_json("player_intelligence.json"),
-                gm,
-                str(gm_date),
-            )
+        st.subheader("7. Goalie workload and IR opportunities")
 
-            with st.expander("Goalie workload review"):
-                st.caption(
-                    "Estimated workload, not confirmed starts."
+        if enhanced is not None and gm:
+            try:
+                from roster_opportunities import (
+                    build_roster_opportunities,
                 )
 
-                workload = opportunities["goalie_workload"]
+                opportunities = build_roster_opportunities(
+                    players,
+                    load_json("player_intelligence.json"),
+                    gm,
+                    str(gm_date),
+                )
 
-                if workload:
-                    columns = [
-                        "name",
-                        "rostered",
-                        "starts_last_30",
-                        "team_games_next_14",
-                        "estimated_starts_next_14",
-                        "schedule_complete",
-                        "season_gaa",
-                        "season_sv",
+                with st.expander("Goalie workload review"):
+                    st.caption(
+                        "Estimated workload, not confirmed starts."
+                    )
+
+                    workload = opportunities["goalie_workload"]
+
+                    if workload:
+                        columns = [
+                            "name",
+                            "rostered",
+                            "starts_last_30",
+                            "team_games_next_14",
+                            "estimated_starts_next_14",
+                            "schedule_complete",
+                            "season_gaa",
+                            "season_sv",
+                        ]
+
+                        st.dataframe(
+                            pd.DataFrame(workload)[columns],
+                            hide_index=True,
+                            width="stretch",
+                        )
+
+                    comparisons = [
+                        item for item in
+                        opportunities["goalie_comparisons"]
+                        if item["decision"] == "WORKLOAD REVIEW"
                     ]
 
+                    if comparisons:
+                        st.dataframe(
+                            pd.DataFrame(comparisons[:10]),
+                            hide_index=True,
+                            width="stretch",
+                        )
+                    elif not workload or not all(
+                        item["schedule_complete"]
+                        for item in workload
+                    ):
+                        st.warning(
+                            "Workload analysis incomplete. "
+                            "Refresh player intelligence "
+                            "to extend schedule coverage."
+                        )
+
+                    elif not opportunities["goalie_comparisons"]:
+                        st.warning(
+                            "Insufficient workload estimates "
+                            "for a replacement comparison."
+                        )
+
+                    else:
+                        st.info(
+                            "No workload upgrade identified "
+                            "among evaluated goalies."
+                        )
+
+                if not 0 <= age <= 30:
+                    st.warning("IR capacity is from an older lineup snapshot; verify in Yahoo.")
+                ir = opportunities["injury_stashes"]
+
+                st.write(
+                    f"Available IR slots: "
+                    f"{ir['available_slots']}"
+                )
+
+                if ir["candidates"]:
+                    st.warning(
+                        "Potential IR stashes identified. "
+                        "Review eligibility before adding."
+                    )
+
                     st.dataframe(
-                        pd.DataFrame(workload)[columns],
+                        pd.DataFrame(ir["candidates"])[[
+                            "name",
+                            "status",
+                            "season_games",
+                            "recent_games",
+                            "decision",
+                        ]],
                         hide_index=True,
                         width="stretch",
                     )
-
-                comparisons = [
-                    item for item in
-                    opportunities["goalie_comparisons"]
-                    if item["decision"] == "WORKLOAD REVIEW"
-                ]
-
-                if comparisons:
-                    st.dataframe(
-                        pd.DataFrame(comparisons[:10]),
-                        hide_index=True,
-                        width="stretch",
-                    )
-                elif not workload or not all(
-                    item["schedule_complete"]
-                    for item in workload
-                ):
-                    st.warning(
-                        "Workload analysis incomplete. "
-                        "Refresh player intelligence "
-                        "to extend schedule coverage."
-                    )
-
-                elif not opportunities["goalie_comparisons"]:
-                    st.warning(
-                        "Insufficient workload estimates "
-                        "for a replacement comparison."
-                    )
-
                 else:
-                    st.info(
-                        "No workload upgrade identified "
-                        "among evaluated goalies."
-                    )
+                    st.info("No IR stash candidates identified.")
 
-            if not 0 <= age <= 30:
-                st.warning("IR capacity is from an older lineup snapshot; verify in Yahoo.")
-            ir = opportunities["injury_stashes"]
+                with st.expander("Opportunity analysis limitations"):
+                    st.write(opportunities["limitations"])
 
-            st.write(
-                f"Available IR slots: "
-                f"{ir['available_slots']}"
-            )
-
-            if ir["candidates"]:
+            except Exception as exc:
+                opportunities = None
                 st.warning(
-                    "Potential IR stashes identified. "
-                    "Review eligibility before adding."
+                    f"Opportunity analysis unavailable: {exc}"
                 )
-
-                st.dataframe(
-                    pd.DataFrame(ir["candidates"])[[
-                        "name",
-                        "status",
-                        "season_games",
-                        "recent_games",
-                        "decision",
-                    ]],
-                    hide_index=True,
-                    width="stretch",
-                )
-            else:
-                st.info("No IR stash candidates identified.")
-
-            with st.expander("Opportunity analysis limitations"):
-                st.write(opportunities["limitations"])
-
-        except Exception as exc:
-            opportunities = None
-            st.warning(
-                f"Opportunity analysis unavailable: {exc}"
+        else:
+            st.info(
+                "Generate fresh GM recommendations and "
+                "rebuild enhanced analysis first."
             )
-    else:
-        st.info(
-            "Generate fresh GM recommendations and "
-            "rebuild enhanced analysis first."
-        )
 
-    st.subheader("8. Review with ChatGPT")
-    report.append("Limitations: enhanced scenarios are advisory; season-long forecasting, live lineup caps and transaction eligibility require review.")
-    report.append(json.dumps({"standings": standings, "categories": league["category_opportunities"],
-        "my_skaters": my_skaters, "my_goalies": my_goalies, "games_usage": gm_usage,
-        "daily": gm, "transaction_candidates": candidates[:15],
-        "season_forecast": forecast, "goalie_acquisition": acquisition,
-        "roster_opportunities": opportunities,
-        "enhanced_transactions": enhanced, "dynamic_strategy": strategy, "goalie_optimization": goalie_plan,
-        "available_skaters": sorted(available_skaters,key=lambda p:p["score"],reverse=True)[:25],
-        "available_goalies": sorted([p for p in players["goalies"] if p.get("available")],key=lambda p:p.get("wins") or 0,reverse=True)[:20]}, indent=2, default=str))
-    text_report = "\n\n".join(report)
-    st.text_area("Copy this report into ChatGPT", value=text_report, height=240)
-    st.download_button("Download review report", text_report, file_name=f"gm-review-{gm_date}.txt")
-    st.link_button("Open my Yahoo team", "https://hockey.fantasysports.yahoo.com/hockey/149425/10")
+        st.subheader("8. Review with ChatGPT")
+        report.append("Limitations: enhanced scenarios are advisory; season-long forecasting, live lineup caps and transaction eligibility require review.")
+        report.append(json.dumps({"standings": standings, "categories": league["category_opportunities"],
+            "my_skaters": my_skaters, "my_goalies": my_goalies, "games_usage": gm_usage,
+            "daily": gm, "transaction_candidates": candidates[:15],
+            "season_forecast": forecast, "goalie_acquisition": acquisition,
+            "roster_opportunities": opportunities,
+            "enhanced_transactions": enhanced, "dynamic_strategy": strategy, "goalie_optimization": goalie_plan,
+            "available_skaters": sorted(available_skaters,key=lambda p:p["score"],reverse=True)[:25],
+            "available_goalies": sorted([p for p in players["goalies"] if p.get("available")],key=lambda p:p.get("wins") or 0,reverse=True)[:20]}, indent=2, default=str))
+        text_report = "\n\n".join(report)
+        st.text_area("Copy this report into ChatGPT", value=text_report, height=240)
+        st.download_button("Download review report", text_report, file_name=f"gm-review-{gm_date}.txt")
+        st.link_button("Open my Yahoo team", "https://hockey.fantasysports.yahoo.com/hockey/149425/10")
 
 
 # SUSTAINABLE TRADE INTELLIGENCE
