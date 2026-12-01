@@ -1,8 +1,15 @@
 """Configurable API protection for monitored provider calls."""
 
 import os
+import sqlite3
+import sys
 
 from api_budget import reserve, observe_response
+
+from api_emergency_guard import (
+    ensure_available,
+    activate,
+)
 
 
 ENV_KEY = "FANTASY_GM_API_PROTECTION"
@@ -28,6 +35,8 @@ def before_request(provider):
     if not enabled():
         return None
 
+    ensure_available()
+
     return reserve(provider)
 
 
@@ -38,4 +47,28 @@ def after_response(provider, response):
     if response is None:
         return None
 
-    return observe_response(provider, response)
+    try:
+        return observe_response(
+            provider,
+            response,
+        )
+
+    except (
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        OverflowError,
+    ):
+        if getattr(response, "status_code", None) == 429:
+            try:
+                activate(provider)
+
+            except OSError:
+                print(
+                    "CRITICAL: Emergency API stop "
+                    "could not be persisted.",
+                    file=sys.stderr,
+                )
+
+        # Preserve the original protection failure.
+        raise

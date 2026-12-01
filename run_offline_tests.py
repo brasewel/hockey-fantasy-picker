@@ -47,6 +47,8 @@ TEST_MODULES = (
     'test_refresh_cooldown',
     'test_refresh_cooldown_integration',
     "test_gm_runner",
+    "test_gm_run_health",
+    "test_api_emergency_guard",
 )
 
 

@@ -35,6 +35,37 @@ class GMRunnerTests(unittest.TestCase):
             "refresh_quality": "COMPLETE",
         }
 
+        from datetime import datetime
+
+        self.daily["generated_at"] = (
+            datetime.now(runner.EASTERN).isoformat()
+        )
+
+        self.result["evidence_status"] = "AVAILABLE"
+
+        self.result["daily_snapshot"] = {
+            "generated_at": self.daily["generated_at"],
+            "refresh_quality": "COMPLETE",
+        }
+
+        self.result["safety"] = {
+            "daily_fresh": True,
+            "ownership_valid": True,
+            "roster_reconciliation": {
+                "consistent": True,
+            },
+        }
+
+        from contextlib import nullcontext
+
+        lock_patcher = patch(
+            "refresh_safety.refresh_lock",
+            side_effect=nullcontext,
+        )
+
+        self.lock = lock_patcher.start()
+        self.addCleanup(lock_patcher.stop)
+
         self.refresh = Mock(
             return_value=self.daily
         )
@@ -160,6 +191,9 @@ class GMRunnerTests(unittest.TestCase):
 
     def test_partial_refresh_reported(self):
         self.daily["refresh_quality"] = "PARTIAL"
+        self.result["daily_snapshot"][
+            "refresh_quality"
+        ] = "PARTIAL"
 
         code = runner.run("quick", self.date)
 
@@ -172,6 +206,9 @@ class GMRunnerTests(unittest.TestCase):
 
     def test_unknown_quality_not_complete(self):
         del self.daily["refresh_quality"]
+        self.result["daily_snapshot"][
+            "refresh_quality"
+        ] = "UNKNOWN"
 
         code = runner.run("quick", self.date)
 
@@ -263,6 +300,106 @@ class GMRunnerTests(unittest.TestCase):
             self.latest()["run"][
                 "automatic_transactions"
             ]
+        )
+
+
+    def test_cached_snapshot_quality_preserved(self):
+        runner.run("report", self.date)
+
+        self.assertEqual(
+            self.latest()["run"]["daily_quality"],
+            "COMPLETE",
+        )
+
+    def test_cached_snapshot_timestamp_preserved(self):
+        runner.run("report", self.date)
+
+        self.assertEqual(
+            self.latest()["run"][
+                "daily_snapshot_generated_at"
+            ],
+            self.daily["generated_at"],
+        )
+
+    def test_cached_stale_snapshot_flagged(self):
+        self.result["safety"]["daily_fresh"] = False
+
+        runner.run("report", self.date)
+
+        self.assertFalse(
+            self.latest()["run"]["daily_fresh"]
+        )
+
+    def test_missing_cached_snapshot_not_complete(self):
+        self.result["daily_snapshot"] = None
+
+        runner.run("report", self.date)
+
+        self.assertEqual(
+            self.latest()["run"]["daily_quality"],
+            "UNKNOWN",
+        )
+
+    def test_changed_daily_snapshot_rejected(self):
+        self.result["daily_snapshot"][
+            "generated_at"
+        ] = "2000-01-01T00:00:00-05:00"
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Daily snapshot changed",
+        ):
+            runner.run("quick", self.date)
+
+    def test_partial_evidence_not_successful(self):
+        self.result["evidence_status"] = "PARTIAL"
+
+        code = runner.run("quick", self.date)
+
+        self.assertEqual(code, runner.EXIT_PARTIAL)
+
+        self.assertEqual(
+            self.latest()["run"]["status"],
+            "PARTIAL",
+        )
+
+    def test_report_loaded_under_refresh_lock(self):
+        from contextlib import contextmanager
+
+        state = {"locked": False}
+
+        @contextmanager
+        def lock():
+            state["locked"] = True
+            try:
+                yield
+            finally:
+                state["locked"] = False
+
+        def load(target_date):
+            self.assertTrue(state["locked"])
+            return self.result
+
+        self.lock.side_effect = lock
+        self.load.side_effect = load
+
+        runner.run("report", self.date)
+
+        self.assertFalse(state["locked"])
+
+    def test_refresh_lock_failure_prevents_report(self):
+        self.lock.side_effect = RuntimeError(
+            "Another refresh is running."
+        )
+
+        with self.assertRaises(RuntimeError):
+            runner.run("report", self.date)
+
+        self.load.assert_not_called()
+
+        self.assertFalse(
+            (self.root / self.date / "latest.json")
+            .exists()
         )
 
 

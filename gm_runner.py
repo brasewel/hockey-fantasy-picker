@@ -113,6 +113,8 @@ def save_report(result, metadata):
         f"Run status: {metadata['status']}\n"
         f"Generated: {metadata['generated_at']}\n"
         f"Daily quality: {metadata['daily_quality']}\n"
+        f"Daily snapshot: {metadata.get('daily_snapshot_generated_at')}\n"
+        f"Daily fresh: {metadata.get('daily_fresh')}\n"
         "\n"
         + render_report(result)
     )
@@ -221,29 +223,77 @@ def run(mode="report", target_date=None):
                     "FANTASY_GM_API_PROTECTION"
                 ] = previous
 
-    result = load_report(target_date)
+    from refresh_safety import refresh_lock
 
-    if result.get("date") != target_date:
-        raise RuntimeError(
-            "GM report date mismatch."
+    with refresh_lock():
+        result = load_report(target_date)
+
+        if result.get("date") != target_date:
+            raise RuntimeError(
+                "GM report date mismatch."
+            )
+
+        snapshot = result.get("daily_snapshot") or {}
+        safety = result.get("safety") or {}
+
+        snapshot_generated_at = snapshot.get(
+            "generated_at"
         )
 
-    metadata = {
-        "mode": mode,
-        "status": status,
-        "date": target_date,
-        "started_at": started.isoformat(),
-        "generated_at": datetime.now(
-            EASTERN
-        ).isoformat(),
-        "daily_quality": daily_quality,
-        "evidence_status": result.get(
-            "evidence_status"
-        ),
-        "automatic_transactions": False,
-    }
+        snapshot_quality = snapshot.get(
+            "refresh_quality", "UNKNOWN"
+        )
 
-    paths = save_report(result, metadata)
+        if mode == "quick":
+            if (
+                not snapshot_generated_at
+                or snapshot_generated_at
+                    != daily.get("generated_at")
+            ):
+                raise RuntimeError(
+                    "Daily snapshot changed after refresh."
+                )
+
+            if snapshot_quality != daily_quality:
+                raise RuntimeError(
+                    "Daily snapshot quality mismatch."
+                )
+
+            if (
+                result.get("evidence_status") != "AVAILABLE"
+                or safety.get("daily_fresh") is not True
+                or safety.get("ownership_valid") is not True
+                or not (
+                    safety.get("roster_reconciliation") or {}
+                ).get("consistent")
+            ):
+                status = "PARTIAL"
+                exit_code = EXIT_PARTIAL
+
+        daily_quality = snapshot_quality
+
+        metadata = {
+            "mode": mode,
+            "status": status,
+            "date": target_date,
+            "started_at": started.isoformat(),
+            "generated_at": datetime.now(
+                EASTERN
+            ).isoformat(),
+            "daily_quality": daily_quality,
+            "daily_snapshot_generated_at":
+                snapshot_generated_at,
+            "daily_fresh":
+                safety.get("daily_fresh"),
+            "ownership_valid":
+                safety.get("ownership_valid"),
+            "evidence_status": result.get(
+                "evidence_status"
+            ),
+            "automatic_transactions": False,
+        }
+
+        paths = save_report(result, metadata)
 
     print("=" * 70)
     print("FANTASY HOCKEY GM - HEADLESS RUNNER")
@@ -273,6 +323,8 @@ def run(mode="report", target_date=None):
 
 
 def main():
+    from gm_run_health import begin_run, finish_run
+
     parser = argparse.ArgumentParser(
         description="Headless Fantasy Hockey GM"
     )
@@ -290,22 +342,56 @@ def main():
 
     args = parser.parse_args()
 
+    event = None
+
     try:
-        return run(
+        target_date = resolve_date(args.date)
+
+        event = begin_run(
+            args.mode,
+            target_date,
+        )
+
+        exit_code = run(
             mode=args.mode,
-            target_date=args.date,
+            target_date=target_date,
         )
 
     except Exception as exc:
-        # Avoid logging raw provider exceptions,
-        # which could contain sensitive URLs.
         print(
             "GM runner failed:",
             type(exc).__name__,
             file=sys.stderr,
         )
 
+        if event is not None:
+            try:
+                finish_run(
+                    event,
+                    EXIT_FAILURE,
+                    error_type=type(exc).__name__,
+                )
+
+            except Exception:
+                print(
+                    "Execution health recording failed.",
+                    file=sys.stderr,
+                )
+
         return EXIT_FAILURE
+
+    try:
+        finish_run(event, exit_code)
+
+    except Exception:
+        print(
+            "Execution health recording failed.",
+            file=sys.stderr,
+        )
+
+        return EXIT_FAILURE
+
+    return exit_code
 
 
 if __name__ == "__main__":
