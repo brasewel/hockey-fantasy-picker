@@ -46,6 +46,7 @@ TEST_MODULES = (
     'test_api_retry_policy',
     'test_refresh_cooldown',
     'test_refresh_cooldown_integration',
+    "test_gm_runner",
 )
 
 
