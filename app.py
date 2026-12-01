@@ -830,11 +830,41 @@ with tabs[0]:
             v = gm_usage.get("positions", {}).get(pos, {})
             if isinstance(v.get("played"), (int,float)) and isinstance(v.get("projected"), (int,float)):
                 st.write(f"{pos}: {cap-v['played']} remaining; {cap-v['projected']} projected shortfall")
-    st.subheader("5. Review with ChatGPT")
+    st.subheader("5. Championship outlook")
+    forecast = acquisition = None
+    if enhanced is not None:
+        try:
+            from refresh import load_enhanced, read
+            load_enhanced(str(gm_date))
+            forecast = read("season_forecast.json")
+            acquisition = read("goalie_acquisition.json")
+            st.caption(f"Season snapshot: {forecast['snapshot_date']}. Conditional scenarios, not win probabilities.")
+            st.dataframe(pd.DataFrame([
+                {"Scenario": v["description"], "Rank": v["projected_rank"], "Roto points": v["projected_points"]}
+                for v in forecast["scenarios"].values()
+            ]), hide_index=True, width="stretch")
+            sensitivity = forecast["sensitivity"]
+            st.dataframe(pd.DataFrame(sensitivity["summaries"]), hide_index=True, width="stretch")
+            st.caption("Best tested theoretical extra goalie games: " + str(sensitivity["preferred_tested_target"]["extra_goalie_games"]) + ". Not a guaranteed achievable workload.")
+            st.subheader("6. Goalie acquisition review")
+            st.write(acquisition["roster_decision"])
+            st.caption("Equal-workload replacement scenarios only; future starts are not verified.")
+            rows = [{"Add": m["add"], "Drop": m["drop"], "Average roto gain": m["average_normal_roto_gain"], "Worst gain": m["worst_roto_gain"], "Decision": m["decision"]} for m in acquisition["transactions"][:10]]
+            if rows:
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            with st.expander("Forecast and acquisition limitations"):
+                st.write(forecast["limitations"] + sensitivity["limitations"] + acquisition["limitations"])
+        except Exception as exc:
+            forecast = acquisition = None
+            st.warning(f"Championship analysis unavailable: {exc}. Rebuild enhanced analysis.")
+    else:
+        st.info("Rebuild enhanced analysis to view championship scenarios.")
+    st.subheader("7. Review with ChatGPT")
     report.append("Limitations: enhanced scenarios are advisory; season-long forecasting, live lineup caps and transaction eligibility require review.")
     report.append(json.dumps({"standings": standings, "categories": league["category_opportunities"],
         "my_skaters": my_skaters, "my_goalies": my_goalies, "games_usage": gm_usage,
         "daily": gm, "transaction_candidates": candidates[:15],
+        "season_forecast": forecast, "goalie_acquisition": acquisition,
         "enhanced_transactions": enhanced, "dynamic_strategy": strategy, "goalie_optimization": goalie_plan,
         "available_skaters": sorted(available_skaters,key=lambda p:p["score"],reverse=True)[:25],
         "available_goalies": sorted([p for p in players["goalies"] if p.get("available")],key=lambda p:p.get("wins") or 0,reverse=True)[:20]}, indent=2, default=str))

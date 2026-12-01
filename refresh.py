@@ -19,7 +19,7 @@ PIPELINE = [
     ('Collect player intelligence', 'player_intelligence.py'),
 ]
 INPUTS = ('league_analysis.json', 'player_analysis.json', 'player_intelligence.json', 'games_usage.json')
-OUTPUTS = ('category_strategy.json', 'player_projections.json', 'roster_simulation.json', 'guarded_transactions.json')
+OUTPUTS = ('category_strategy.json', 'player_projections.json', 'roster_simulation.json', 'guarded_transactions.json', 'season_forecast.json', 'goalie_acquisition.json')
 MANIFEST = DATA / 'enhanced_manifest.json'
 
 
@@ -54,6 +54,8 @@ def refresh_enhanced(target_date=None):
     run('projection_engine.py', target_date)
     run('roster_simulator.py', target_date)
     run('transaction_guard.py')
+    run('season_forecast.py')
+    run('goalie_acquisition.py')
     hashes = fingerprints()
     if any(hashes[name] != value for name, value in before.items()):
         raise RuntimeError('Inputs changed during analysis; rebuild required.')
