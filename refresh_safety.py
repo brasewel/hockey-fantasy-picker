@@ -253,6 +253,64 @@ def protected_refresh(mode, target_date, validator=None):
         else:
             event["status"] = "SUCCESS"
             event["finished_at"] = timestamp()
+
+            event["duration_seconds"] = round(
+                (
+                    datetime.fromisoformat(
+                        event["finished_at"]
+                    )
+                    - datetime.fromisoformat(
+                        event["started_at"]
+                    )
+                ).total_seconds(),
+                3,
+            )
+
+            if mode in ("quick", "full"):
+                daily_path = DATA_DIR / (
+                    f"gm_daily_{target_date}.json"
+                )
+
+                try:
+                    daily = json.loads(
+                        daily_path.read_text()
+                    )
+
+                    generated = datetime.fromisoformat(
+                        daily["generated_at"]
+                    )
+
+                    started_at = datetime.fromisoformat(
+                        event["started_at"]
+                    )
+
+                    if (
+                        daily.get("date") == str(target_date)
+                        and generated >= started_at
+                    ):
+                        event["data_quality"] = daily.get(
+                            "refresh_quality", "UNKNOWN"
+                        )
+
+                        feed = daily.get("goalie_feed", {})
+
+                        event["provider_warning_count"] = len(
+                            feed.get("warnings") or []
+                        )
+
+                        event["provider_error"] = bool(
+                            feed.get("error")
+                        )
+
+                    else:
+                        event["data_quality"] = "NOT_UPDATED"
+
+                except (OSError, ValueError, KeyError, TypeError):
+                    event["data_quality"] = "UNKNOWN"
+
+            elif mode == "cached":
+                event["data_quality"] = "CACHED"
+
             record_event(event)
 
             prune_snapshots()

@@ -168,6 +168,29 @@ def validate_refresh_outputs(target_date):
     validate_json_files()
     load_enhanced(target_date)
 
+    from collection_validator import (
+        validate_collection,
+        save_result,
+    )
+
+    result = validate_collection()
+
+    if result["status"] != "PASSED":
+        raise RuntimeError(
+            "League collection validation failed: "
+            + "; ".join(result["errors"])
+        )
+
+    save_result(result)
+
+    print(
+        "Collection validation passed:",
+        result["team_count"], "teams;",
+        result["owned_player_count"], "owned players;",
+        result["available_player_count"], "available players.",
+        flush=True,
+    )
+
 
 def refresh_enhanced(target_date=None):
     target_date = resolve_target_date(target_date)
