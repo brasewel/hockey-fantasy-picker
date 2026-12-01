@@ -1,0 +1,31 @@
+data/
+.streamlit/secrets.toml
+.DS_Store
+# Credentials and private configuration
+.env
+.env.*
+!.env.example
+
+# Yahoo OAuth tokens
+tokens.json
+tokens.tmp
+tokens*.json
+
+# SSL certificates and private keys
+certs/
+*.pem
+*.key
+
+# Virtual environments
+.venv/
+venv/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
