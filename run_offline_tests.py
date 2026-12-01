@@ -1,0 +1,114 @@
+"""Run the Fantasy Hockey GM offline regression suite."""
+
+import socket
+import sys
+import unittest
+
+from unittest.mock import patch
+
+
+TEST_MODULES = (
+    "test_optimizers",
+    "test_refresh_safety",
+    "test_refresh_pipeline",
+    "test_collection_validator",
+    "test_trade_intelligence",
+    "test_sustainable_valuation",
+    "test_sustainable_trade_impact",
+    "test_historical_intelligence",
+    "test_trade_refresh",
+    "test_sustainable_waivers",
+    "test_position_coverage",
+    "test_waiver_watchlist",
+    "test_waiver_refresh",
+    "test_ir_capacity",
+    "test_cache_efficiency",
+    "test_ir_intelligence",
+    "test_ir_refresh",
+    "test_goalie_workload",
+    "test_goalie_championship",
+    "test_goalie_forecast_delta",
+    "test_goalie_stress",
+    "test_goalie_recovery",
+    "test_goalie_refresh",
+)
+
+
+def main():
+    blocked_attempts = []
+
+    def block_network(*args, **kwargs):
+        blocked_attempts.append("Network operation")
+        raise RuntimeError(
+            "Network access is prohibited "
+            "during offline regression tests."
+        )
+
+    print("=" * 70)
+    print("FANTASY HOCKEY GM - OFFLINE REGRESSION SUITE")
+    print("=" * 70)
+
+    print("Approved test modules:", len(TEST_MODULES))
+    print("Python socket network guard: ENABLED")
+    print(flush=True)
+
+    with (
+        patch.object(
+            socket.socket,
+            "connect",
+            block_network,
+        ),
+        patch.object(
+            socket.socket,
+            "connect_ex",
+            block_network,
+        ),
+        patch.object(
+            socket,
+            "create_connection",
+            block_network,
+        ),
+        patch.object(
+            socket,
+            "getaddrinfo",
+            block_network,
+        ),
+        patch.object(
+            socket.socket,
+            "sendto",
+            block_network,
+        ),
+    ):
+        loader = unittest.TestLoader()
+
+        suite = loader.loadTestsFromNames(
+            TEST_MODULES
+        )
+
+        result = unittest.TextTestRunner(
+            verbosity=2
+        ).run(suite)
+
+    print("\n" + "=" * 70)
+    print("OFFLINE REGRESSION SUMMARY")
+    print("=" * 70)
+
+    print("Tests run:", result.testsRun)
+    print("Failures:", len(result.failures))
+    print("Errors:", len(result.errors))
+    print("Skipped:", len(result.skipped))
+    print("Blocked network attempts:", len(blocked_attempts))
+
+    passed = (
+        result.wasSuccessful()
+        and result.testsRun > 0
+        and not blocked_attempts
+    )
+
+    print("Status:", "PASSED" if passed else "FAILED")
+
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

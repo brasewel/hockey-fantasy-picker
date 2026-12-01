@@ -371,44 +371,49 @@ with tabs[4]:
 
 # GOALIE ANALYSIS
 with tabs[5]:
-    st.subheader("Goalie Rotation")
+    from goalie_dashboard import render_goalie_dashboard
 
-    st.dataframe(
-        pd.DataFrame(my_goalies)[[
-            "name", "games", "wins", "gaa",
-            "save_percentage", "shutouts", "status"
-        ]],
-        hide_index=True,
-        width="stretch",
-    )
+    render_goalie_dashboard(str(gm_date))
 
-    st.subheader("Available Goalies")
+    with st.expander("Raw goalie season statistics"):
+        st.subheader("Goalie Rotation")
 
-    available_goalies = [
-        p for p in players["goalies"]
-        if p["available"]
-        and p["healthy"]
-        and p["games"] >= 5
-    ]
+        st.dataframe(
+            pd.DataFrame(my_goalies)[[
+                "name", "games", "wins", "gaa",
+                "save_percentage", "shutouts", "status"
+            ]],
+            hide_index=True,
+            width="stretch",
+        )
 
-    available_goalies.sort(
-        key=lambda p: p["wins"],
-        reverse=True,
-    )
+        st.subheader("Available Goalies")
 
-    st.dataframe(
-        pd.DataFrame(available_goalies)[[
-            "name", "games", "wins", "gaa",
-            "save_percentage", "shutouts"
-        ]],
-        hide_index=True,
-        width="stretch",
-    )
+        available_goalies = [
+            p for p in players["goalies"]
+            if p["available"]
+            and p["healthy"]
+            and p["games"] >= 5
+        ]
 
-    st.info(
-        "For date-specific starting-goalie information, open Daily Lineup "
-        "and analyze the selected date."
-    )
+        available_goalies.sort(
+            key=lambda p: p["wins"],
+            reverse=True,
+        )
+
+        st.dataframe(
+            pd.DataFrame(available_goalies)[[
+                "name", "games", "wins", "gaa",
+                "save_percentage", "shutouts"
+            ]],
+            hide_index=True,
+            width="stretch",
+        )
+
+        st.info(
+            "For date-specific starting-goalie information, open Daily Lineup "
+            "and analyze the selected date."
+        )
 
 
 # WEEKLY REPORT

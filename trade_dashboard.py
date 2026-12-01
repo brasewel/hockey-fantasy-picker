@@ -125,7 +125,7 @@ def render_candidate(trade, index):
 
         st.dataframe(
             rows,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -174,7 +174,7 @@ def render_roster_values(valuation):
 
     st.dataframe(
         rows,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
 
@@ -205,7 +205,7 @@ def render_historical_models(valuation):
 
     st.dataframe(
         rows,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
 
@@ -244,7 +244,7 @@ def render_rejected_trades(valuation, impact):
     if rejected:
         st.dataframe(
             rejected,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:

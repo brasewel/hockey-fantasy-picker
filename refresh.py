@@ -248,6 +248,17 @@ def validate_refresh_outputs(target_date):
     )
 
 
+    from goalie_refresh import ensure_goalie_analysis
+
+    goalie_status = ensure_goalie_analysis(target_date)
+
+    print(
+        "Goalie analysis status:",
+        goalie_status,
+        flush=True,
+    )
+
+
 
 def refresh_enhanced(target_date=None):
     target_date = resolve_target_date(target_date)
