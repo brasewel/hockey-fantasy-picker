@@ -37,20 +37,12 @@ def rate_changes(incoming, outgoing):
 
 
 def protected_players(roster, weights):
-    ranked = sorted(
-        roster,
-        key=lambda player: player_utility(
-            player, weights
-        ),
-        reverse=True,
-    )
-
-    return {
-        player["player_key"]
-        for player in ranked[
-            :PROTECTED_TOP_SKATERS
-        ]
-    }
+    # Explicit core IDs are independent of weekly category weights.
+    core = {"477.p." + key for key in (
+        "6743", "6777", "6752", "7147", "7115", "4930",
+        "6384", "7516", "8296", "8284", "6766",
+    )}
+    return {p["player_key"] for p in roster if p["player_key"] in core}
 
 
 def evaluate_candidate(
@@ -106,8 +98,8 @@ def evaluate_candidate(
         decision = "PROTECT / TRADE REVIEW"
 
         reasons.append(
-            "Outgoing player is among the "
-            "highest-valued rostered skaters."
+            "Outgoing player is on the "
+            "persistent core protection list."
         )
 
     elif (
@@ -133,7 +125,13 @@ def evaluate_candidate(
         )
 
     elif (
-        relative_gain is not None
+        caps_enforced
+        and incoming.get("season_games", 0) >= 20
+        and outgoing.get("season_games", 0) >= 20
+        and incoming.get("confidence") == "HIGH"
+        and outgoing.get("confidence") == "HIGH"
+        and player_utility(incoming, CATEGORY_WEIGHTS) >= 1.15 * max(0, player_utility(outgoing, CATEGORY_WEIGHTS))
+        and relative_gain is not None
         and relative_gain >= MIN_LONG_TERM_GAIN
         and short_gain >= MIN_SHORT_TERM_GAIN
         and candidate["utility_gain"]
@@ -339,7 +337,7 @@ def build_guarded_recommendations():
             projections[key]["name"]
             for key in protected
         ),
-        "priority_candidates": priority,
+        "priority_candidates": priority[:3],
         "all_candidates": results,
         "automatic_transactions": False,
     }
