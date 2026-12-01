@@ -27,6 +27,7 @@ def collect_team_rosters():
         )
 
     all_rosters = []
+    staged_files = {}
 
     for team in teams:
         team_key = team["team_key"]
@@ -39,10 +40,9 @@ def collect_team_rosters():
             f"team/{team_key}/roster/players/stats"
         )
 
-        save_json(
-            f"roster_stats_team_{team_id}.json",
-            response,
-        )
+        staged_files[
+            f"roster_stats_team_{team_id}.json"
+        ] = response
 
         players = parse_players(response)
 
@@ -71,12 +71,19 @@ def collect_team_rosters():
         })
 
         if team_key == TEAM_KEY:
-            save_json(
-                "my_roster_normalized.json",
-                players,
-            )
+            staged_files[
+                "my_roster_normalized.json"
+            ] = players
 
         time.sleep(0.5)
+
+    if len(all_rosters) != 10:
+        raise RuntimeError(
+            "Incomplete roster collection."
+        )
+
+    for filename, payload in staged_files.items():
+        save_json(filename, payload)
 
     save_json("all_team_rosters.json", all_rosters)
 

@@ -1,6 +1,10 @@
 
 import json
 import requests
+import time
+
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from auth import get_access_token
 from config import API_BASE_URL, BASE_DIR
@@ -8,7 +12,39 @@ from config import API_BASE_URL, BASE_DIR
 
 class YahooFantasyClient:
 
+    def __init__(self):
+        self.session = requests.Session()
+
+        retries = Retry(
+            total=4,
+            connect=4,
+            read=3,
+            status=3,
+            other=2,
+            backoff_factor=2,
+            backoff_max=30,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+
+        adapter = HTTPAdapter(
+            max_retries=retries,
+            pool_connections=4,
+            pool_maxsize=4,
+        )
+
+        self.session.mount("https://", adapter)
+        self.last_request = 0.0
+        self.minimum_interval = 0.75
+
     def get(self, endpoint, params=None):
+        elapsed = time.monotonic() - self.last_request
+
+        if elapsed < self.minimum_interval:
+            time.sleep(self.minimum_interval - elapsed)
+
         token = get_access_token()
 
         headers = {
@@ -19,20 +55,33 @@ class YahooFantasyClient:
         query = {"format": "json"}
         query.update(params or {})
 
-        response = requests.get(
-            f"{API_BASE_URL}/{endpoint.lstrip('/')}",
-            headers=headers,
-            params=query,
-            timeout=30,
-        )
+        try:
+            response = self.session.get(
+                f"{API_BASE_URL}/{endpoint.lstrip('/')}",
+                headers=headers,
+                params=query,
+                timeout=(10, 45),
+            )
+
+        except requests.exceptions.RequestException as exc:
+            raise RuntimeError(
+                f"Yahoo connection failed after retries: "
+                f"{type(exc).__name__}: {endpoint}"
+            ) from exc
+
+        finally:
+            self.last_request = time.monotonic()
 
         if not response.ok:
             raise RuntimeError(
                 f"Yahoo API request failed: "
-                f"HTTP {response.status_code}"
+                f"HTTP {response.status_code}: {endpoint}"
             )
 
         return response.json()
+
+    def close(self):
+        self.session.close()
 
     def get_my_leagues(self):
         return self.get(

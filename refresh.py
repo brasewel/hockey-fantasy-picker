@@ -74,7 +74,7 @@ def load_enhanced(target_date):
     return read('guarded_transactions.json'), read('category_strategy.json')
 
 
-def refresh_data(on_progress=None):
+def refresh_data(on_progress=None, target_date=None):
     MANIFEST.unlink(missing_ok=True)
     total = len(PIPELINE) + 1
     for index, (description, script) in enumerate(PIPELINE, 1):
@@ -84,8 +84,62 @@ def refresh_data(on_progress=None):
         run(script)
     if on_progress:
         on_progress(total, total, 'Enhanced roster analysis')
-    refresh_enhanced()
+    refresh_enhanced(target_date)
     print('Refresh pipeline finished.', flush=True)
+
+
+def save_daily_snapshot(result):
+    from datetime import date
+    day = date.fromisoformat(result['date']).isoformat()
+    write(f'gm_daily_{day}.json', result)
+
+
+def load_daily_snapshot(target_date):
+    from datetime import date
+    day = date.fromisoformat(target_date).isoformat()
+    try:
+        result = read(f'gm_daily_{day}.json')
+        if result.get('date') == day and all(k in result for k in ('generated_at', 'goalies', 'skaters', 'changes')):
+            return result
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def refresh_mode(mode, target_date):
+    if mode == 'full':
+        refresh_data(target_date=target_date)
+    elif mode == 'cached':
+        refresh_enhanced(target_date)
+    elif mode == 'quick':
+        # Daily network calls are performed by the dashboard only.
+        # Never escalate to a full collection implicitly.
+        for name in ('league_analysis.json', 'player_analysis.json', 'transaction_analysis.json'):
+            read(name)
+
+        try:
+            load_enhanced(target_date)
+            print(
+                "Enhanced analysis cache is valid.",
+                flush=True,
+            )
+
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            print(
+                f"Enhanced analysis requires recovery: {exc}",
+                flush=True,
+            )
+
+            refresh_enhanced(target_date)
+
+            load_enhanced(target_date)
+
+            print(
+                "Enhanced analysis rebuilt and validated.",
+                flush=True,
+            )
+    else:
+        raise ValueError('Unknown refresh mode')
 
 
 if __name__ == '__main__':

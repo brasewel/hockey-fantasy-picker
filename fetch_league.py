@@ -63,9 +63,8 @@ def fetch_all_available_players():
     start = 0
     page_size = 25
 
-    # Remove old waiver pages before collecting fresh data.
-    for old_page in DATA_DIR.glob("available_page_*.json"):
-        old_page.unlink()
+    # Stage all pages in memory until collection succeeds.
+    collected_pages = {}
 
     while True:
         result = client.get_available_players(
@@ -94,10 +93,9 @@ def fetch_all_available_players():
             )
 
         # Preserve full Yahoo responses, including stats.
-        save_json(
-            f"available_page_{start:04d}.json",
-            result,
-        )
+        collected_pages[
+            f"available_page_{start:04d}.json"
+        ] = result
 
         if len(page) < page_size:
             break
@@ -105,10 +103,24 @@ def fetch_all_available_players():
         start += page_size
         time.sleep(0.5)
 
+    if not players or not collected_pages:
+        raise RuntimeError(
+            "Empty waiver collection. Existing data retained."
+        )
+
+    # Publish only after all API pages were collected.
+    for filename, payload in collected_pages.items():
+        save_json(filename, payload)
+
     save_json(
         "available_player_index.json",
         list(players.values()),
     )
+
+    # Remove obsolete pages only after successful collection.
+    for old_page in DATA_DIR.glob("available_page_*.json"):
+        if old_page.name not in collected_pages:
+            old_page.unlink()
 
     return len(players)
 

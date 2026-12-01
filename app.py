@@ -56,29 +56,53 @@ st.caption("B's Winning Squad | Yahoo Rotisserie")
 st.sidebar.header("General Manager")
 st.sidebar.caption("Read-only. Manual transactions only.")
 
-if st.sidebar.button(
-    "Refresh Yahoo Data",
-    type="primary",
-    width="stretch",
-):
-    progress = st.progress(0)
-    status = st.empty()
+today = datetime.now(ZoneInfo("America/Toronto")).date()
+gm_date = st.sidebar.date_input("Recommendation date", value=today,
+    min_value=today, max_value=today + timedelta(days=7), key="gm_date")
 
-    def update_progress(index, total, description):
-        status.info(description)
-        progress.progress((index - 1) / total)
+from refresh import refresh_mode, load_daily_snapshot, save_daily_snapshot
 
+mode = None
+if st.sidebar.button("Quick Refresh & Analyze", type="primary", width="stretch"):
+    mode = "quick"
+if st.sidebar.button("Full Data Refresh", width="stretch"):
+    mode = "full"
+if st.sidebar.button("Analyze Cached Data", width="stretch"):
+    mode = "cached"
+
+if mode:
     try:
-        refresh_data(update_progress)
-        progress.progress(1.0)
-        status.success("Refresh pipeline finished.")
-        st.session_state.pop("daily_analysis", None)
-        st.session_state.pop("gm_daily", None)
+        with st.spinner("Running " + mode + " refresh..."):
+            refresh_mode(mode, str(gm_date))
+            if mode != "cached":
+                result = analyze_lineup(gm_date)
+                feed = enrich_goalies(result["goalies"], gm_date)
+                result["goalies"] = feed["goalies"]
+                result["goalie_feed"] = feed
+                save_daily_snapshot(result)
+                st.session_state["gm_daily"] = result
+                st.session_state["daily_analysis"] = result
+        st.session_state["refresh_notice"] = mode + " completed. Review freshness warnings."
         st.rerun()
-
     except Exception as exc:
-        st.error(f"Refresh failed: {exc}")
+        st.error(f"{mode} refresh failed: {exc}")
+        st.warning("Refresh incomplete. Previous saved recommendations are historical only.")
         st.stop()
+
+if st.session_state.get("refresh_notice"):
+    st.sidebar.info(st.session_state["refresh_notice"])
+if not st.session_state.get("gm_daily") or st.session_state["gm_daily"].get("date") != str(gm_date):
+    saved = load_daily_snapshot(str(gm_date))
+    if saved:
+        st.session_state["gm_daily"] = saved
+        st.session_state["daily_analysis"] = saved
+
+with st.sidebar.expander("Data freshness"):
+    for name in ("league_analysis.json", "player_analysis.json", "player_intelligence.json", "games_usage.json", "enhanced_manifest.json"):
+        path = DATA_DIR / name
+        stamp = datetime.fromtimestamp(path.stat().st_mtime, ZoneInfo("America/Toronto")).strftime("%Y-%m-%d %H:%M ET") if path.exists() else "Missing"
+        st.caption(f"{name}: {stamp}")
+st.sidebar.caption("Quick refresh uses cached season and waiver data. Verify availability in Yahoo.")
 
 
 try:
@@ -716,26 +740,28 @@ with tabs[0]:
     st.subheader("GM Recommendations")
     st.caption("Review here, then make approved changes manually in Yahoo.")
     now = datetime.now(ZoneInfo("America/Toronto"))
-    gm_date = st.date_input("Recommendation date", value=now.date(),
-                            min_value=now.date(), max_value=now.date()+timedelta(days=7), key="gm_date")
-    if st.button("Generate GM recommendations", type="primary"):
-        st.session_state.pop("gm_daily", None)
-        try:
-            with st.spinner("Checking current roster, schedule and goalie starts..."):
-                result = analyze_lineup(gm_date)
-                feed = enrich_goalies(result["goalies"], gm_date)
-                result["goalies"] = feed["goalies"]
-                result["goalie_feed"] = feed
-                st.session_state["gm_daily"] = result
-        except Exception as exc:
-            st.error(f"Analysis failed: {exc}")
-    if st.button("Rebuild enhanced roster analysis"):
-        try:
-            with st.spinner("Rebuilding projections and roster scenarios..."):
-                refresh_enhanced(str(gm_date))
-            st.success("Enhanced analysis rebuilt.")
-        except Exception as exc:
-            st.error(f"Enhanced analysis failed: {exc}")
+    st.caption(
+        f"Recommendation date: {gm_date}"
+    )
+    with st.expander("Advanced refresh options"):
+        if st.button("Generate GM recommendations", type="primary"):
+            st.session_state.pop("gm_daily", None)
+            try:
+                with st.spinner("Checking current roster, schedule and goalie starts..."):
+                    result = analyze_lineup(gm_date)
+                    feed = enrich_goalies(result["goalies"], gm_date)
+                    result["goalies"] = feed["goalies"]
+                    result["goalie_feed"] = feed
+                    st.session_state["gm_daily"] = result
+            except Exception as exc:
+                st.error(f"Analysis failed: {exc}")
+        if st.button("Rebuild enhanced roster analysis"):
+            try:
+                with st.spinner("Rebuilding projections and roster scenarios..."):
+                    refresh_enhanced(str(gm_date))
+                st.success("Enhanced analysis rebuilt.")
+            except Exception as exc:
+                st.error(f"Enhanced analysis failed: {exc}")
     gm = st.session_state.get("gm_daily")
     if gm and gm["date"] != str(gm_date):
         gm = None
@@ -745,8 +771,11 @@ with tabs[0]:
     if not gm:
         st.info("Generate recommendations for the selected date first.")
     else:
-        age = (now - datetime.fromisoformat(gm["generated_at"])).total_seconds()/60
-        if age > 30:
+        age = (
+            datetime.now(ZoneInfo("America/Toronto"))
+            - datetime.fromisoformat(gm["generated_at"])
+        ).total_seconds() / 60
+        if not 0 <= age <= 30:
             st.warning("Lineup snapshot is over 30 minutes old. Generate again before acting.")
         report.append(f"Lineup generated: {gm['generated_at']}")
         if not gm["changes"]:
@@ -763,7 +792,7 @@ with tabs[0]:
         if gm.get("goalie_feed", {}).get("error"):
             st.warning("Goalie feed unavailable. Verify starters manually.")
         try:
-            if age > 30 or gm.get("goalie_feed", {}).get("error"):
+            if not 0 <= age <= 30 or gm.get("goalie_feed", {}).get("error"):
                 raise ValueError("Refresh lineup and goalie feed first.")
             goalie_plan = optimize_goalies(standings, gm["goalies"])
             st.caption("Combination assessment: " + goalie_plan["decision"])
@@ -774,7 +803,7 @@ with tabs[0]:
         for g in gm["goalies"]:
             item = optimized.get(g["name"], {})
             action = item.get("action", g["action"])
-            if age > 30:
+            if not 0 <= age <= 30:
                 action = "REFRESH BEFORE ACTING"
             reason = item.get("reason", g["reason"])
             rows.append({"Player": g["name"], "Action": action, "Reason": reason})
@@ -782,6 +811,7 @@ with tabs[0]:
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         st.caption("Advisory only; verify starters, locks and remaining games in Yahoo.")
     st.subheader("3. Roster decisions")
+    st.caption("Season and waiver analysis uses cached data; verify availability before any transaction.")
     current_names = {p["name"] for p in my_skaters}
     available_names = {p["name"] for p in available_skaters if p.get("healthy")}
     candidates = [m for m in moves if m["drop"] in current_names and m["add"] in available_names]
@@ -796,7 +826,7 @@ with tabs[0]:
     try:
         from refresh import load_enhanced
         enhanced, strategy = load_enhanced(str(gm_date))
-        if gm and live_names != current_names:
+        if gm and (live_names != current_names or {p["name"] for p in gm["goalies"]} != {p["name"] for p in my_goalies}):
             raise ValueError("Live roster differs from stored analysis.")
         st.caption("Schedule-adjusted watchlist; utility is not projected roto points.")
         priority = enhanced["priority_candidates"]
@@ -863,7 +893,7 @@ with tabs[0]:
 
     st.subheader("7. Goalie workload and IR opportunities")
 
-    if enhanced is not None and gm and 0 <= age <= 30:
+    if enhanced is not None and gm:
         try:
             from roster_opportunities import (
                 build_roster_opportunities,
@@ -935,6 +965,8 @@ with tabs[0]:
                         "among evaluated goalies."
                     )
 
+            if not 0 <= age <= 30:
+                st.warning("IR capacity is from an older lineup snapshot; verify in Yahoo.")
             ir = opportunities["injury_stashes"]
 
             st.write(
