@@ -211,7 +211,72 @@ def refresh_mode(mode, target_date):
             target_date
         ),
     ):
-        return _refresh_mode(mode, target_date)
+        _refresh_mode(mode, target_date)
+
+        if mode == "cached":
+            return load_daily_snapshot(target_date)
+
+        return _generate_daily_snapshot(target_date)
+
+
+def _generate_daily_snapshot(target_date):
+    """Generate and persist daily analysis inside the refresh lock."""
+
+    from datetime import date
+    from lineup_optimizer import analyze_lineup
+    from goalie_intelligence import enrich_goalies
+
+    selected_date = date.fromisoformat(target_date)
+
+    print("Analyzing daily roster and schedule...", flush=True)
+
+    result = analyze_lineup(selected_date)
+
+    if result.get("date") != target_date:
+        raise RuntimeError(
+            "Daily analysis returned an unexpected date."
+        )
+
+    required = ("generated_at", "goalies", "skaters", "changes")
+
+    if not all(key in result for key in required):
+        raise RuntimeError("Incomplete daily analysis.")
+
+    print("Retrieving starting goalie intelligence...", flush=True)
+
+    feed = enrich_goalies(
+        result["goalies"],
+        selected_date,
+    )
+
+    if not isinstance(feed, dict) or "goalies" not in feed:
+        raise RuntimeError("Invalid goalie provider response.")
+
+    result["goalies"] = feed["goalies"]
+    result["goalie_feed"] = feed
+
+    result["refresh_quality"] = (
+        "PARTIAL"
+        if feed.get("error") or feed.get("warnings")
+        else "COMPLETE"
+    )
+
+    save_daily_snapshot(result)
+
+    saved = load_daily_snapshot(target_date)
+
+    if saved is None:
+        raise RuntimeError(
+            "Saved daily recommendations could not be validated."
+        )
+
+    print(
+        "Daily recommendations saved:",
+        result["refresh_quality"],
+        flush=True,
+    )
+
+    return result
 
 
 if __name__ == '__main__':

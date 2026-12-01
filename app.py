@@ -73,16 +73,35 @@ if st.sidebar.button("Analyze Cached Data", width="stretch"):
 if mode:
     try:
         with st.spinner("Running " + mode + " refresh..."):
-            refresh_mode(mode, str(gm_date))
-            if mode != "cached":
-                result = analyze_lineup(gm_date)
-                feed = enrich_goalies(result["goalies"], gm_date)
-                result["goalies"] = feed["goalies"]
-                result["goalie_feed"] = feed
-                save_daily_snapshot(result)
+            result = refresh_mode(mode, str(gm_date))
+
+            if result is not None:
                 st.session_state["gm_daily"] = result
                 st.session_state["daily_analysis"] = result
-        st.session_state["refresh_notice"] = mode + " completed. Review freshness warnings."
+
+            elif mode == "cached":
+                st.session_state.pop("gm_daily", None)
+                st.session_state.pop("daily_analysis", None)
+
+        if mode == "cached":
+            notice = (
+                "Cached analysis completed. "
+                "Daily recommendations retain their original timestamp."
+            )
+
+        elif result and result.get("refresh_quality") == "PARTIAL":
+            notice = (
+                "Refresh completed with partial goalie data. "
+                "Verify starting goalies before acting."
+            )
+
+        else:
+            notice = (
+                mode + " refresh completed. "
+                "Review freshness warnings."
+            )
+
+        st.session_state["refresh_notice"] = notice
         st.rerun()
     except Exception as exc:
         st.error(f"{mode} refresh failed: {exc}")
