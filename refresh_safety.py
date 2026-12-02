@@ -207,7 +207,14 @@ def prune_snapshots():
 
 
 @contextmanager
-def protected_refresh(mode, target_date, validator=None):
+def protected_refresh(
+    mode,
+    target_date,
+    validator=None,
+    *,
+    preflight=None,
+    authorize=None,
+):
     """Lock refresh and roll back on a handled failure."""
 
     with refresh_lock():
@@ -215,11 +222,17 @@ def protected_refresh(mode, target_date, validator=None):
 
         recovery_guard.ensure_clear()
 
+        if preflight is not None:
+            preflight()
+
         from api_protection import enabled
         from refresh_cooldown import reserve_refresh
 
         if enabled():
             reserve_refresh(mode)
+
+        if authorize is not None:
+            authorize()
 
         started = timestamp()
         snapshot = create_snapshot()

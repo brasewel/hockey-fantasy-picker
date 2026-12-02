@@ -191,19 +191,35 @@ def reserve(target_date, candidates, now=None):
             eligible = []
 
             for row in candidates:
-                existing = db.execute("""
-                    SELECT 1
-                    FROM verifications
-                    WHERE target_date = ?
-                      AND player_key = ?
-                      AND game_start = ?
-                      AND window = ?
-                """, (
-                    target_date,
-                    row["player_key"],
-                    verification_identity(row),
-                    row["window"],
-                )).fetchone()
+                identity = verification_identity(row)
+
+                if identity.startswith("nhl:"):
+                    existing = db.execute("""
+                        SELECT 1
+                        FROM verifications
+                        WHERE player_key = ?
+                          AND game_start = ?
+                          AND window = ?
+                    """, (
+                        row["player_key"],
+                        identity,
+                        row["window"],
+                    )).fetchone()
+
+                else:
+                    existing = db.execute("""
+                        SELECT 1
+                        FROM verifications
+                        WHERE target_date = ?
+                          AND player_key = ?
+                          AND game_start = ?
+                          AND window = ?
+                    """, (
+                        target_date,
+                        row["player_key"],
+                        identity,
+                        row["window"],
+                    )).fetchone()
 
                 if existing is None:
                     eligible.append(row)
@@ -255,6 +271,48 @@ def reserve(target_date, candidates, now=None):
             )
 
     return result
+
+
+
+def already_attempted(target_date, row):
+    identity = verification_identity(row)
+
+    if not DB_PATH.exists():
+        return False
+
+    with closing(
+        sqlite3.connect(DB_PATH, timeout=10)
+    ) as db:
+
+        if identity.startswith("nhl:"):
+            existing = db.execute("""
+                SELECT 1
+                FROM verifications
+                WHERE player_key = ?
+                  AND game_start = ?
+                  AND window = ?
+            """, (
+                row["player_key"],
+                identity,
+                row["window"],
+            )).fetchone()
+
+        else:
+            existing = db.execute("""
+                SELECT 1
+                FROM verifications
+                WHERE target_date = ?
+                  AND player_key = ?
+                  AND game_start = ?
+                  AND window = ?
+            """, (
+                target_date,
+                row["player_key"],
+                identity,
+                row["window"],
+            )).fetchone()
+
+    return existing is not None
 
 
 def finish(attempt_id, outcome):

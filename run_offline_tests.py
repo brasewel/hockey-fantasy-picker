@@ -58,6 +58,9 @@ TEST_MODULES = (
     "test_gm_pregame",
     "test_goalie_game_identity",
     "test_gm_pregame_execution",
+    "test_goalie_cross_date",
+    "test_gm_pregame_authorization",
+    "test_refresh_callbacks",
 )
 
 

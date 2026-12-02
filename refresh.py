@@ -312,7 +312,13 @@ def refresh_data(on_progress=None, target_date=None):
         )
 
 
-def refresh_mode(mode, target_date):
+def refresh_mode(
+    mode,
+    target_date,
+    *,
+    preflight=None,
+    authorize=None,
+):
     if mode not in ("quick", "full", "cached"):
         raise ValueError("Unknown refresh mode")
 
@@ -321,6 +327,14 @@ def refresh_mode(mode, target_date):
     with protected_refresh(
         mode,
         target_date,
+        **(
+            {"preflight": preflight}
+            if preflight is not None else {}
+        ),
+        **(
+            {"authorize": authorize}
+            if authorize is not None else {}
+        ),
         validator=lambda: validate_refresh_outputs(
             target_date
         ),

@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from goalie_refresh_policy import evaluate_snapshot
-from goalie_refresh_history import summary, verification_identity
+from goalie_refresh_history import summary, already_attempted
 from refresh_recovery_guard import ensure_clear
 from refresh_safety import refresh_lock
 
@@ -30,6 +30,12 @@ def load_snapshot(target_date):
 
 
 def inspect(now=None):
+    with refresh_lock():
+        return inspect_locked(now)
+
+
+def inspect_locked(now=None):
+    # Caller must already hold the refresh lock.
     now = now or datetime.now(EASTERN)
 
     if now.utcoffset() is None:
@@ -38,17 +44,16 @@ def inspect(now=None):
     now = now.astimezone(EASTERN)
     target_date = now.date().isoformat()
 
-    with refresh_lock():
-        ensure_clear()
+    ensure_clear()
 
-        snapshot = load_snapshot(target_date)
+    snapshot = load_snapshot(target_date)
 
-        policy = evaluate_snapshot(
-            snapshot,
-            now=now,
-        )
+    policy = evaluate_snapshot(
+        snapshot,
+        now=now,
+    )
 
-        history = summary(target_date)
+    history = summary(target_date)
 
     result = {
         "date": target_date,
@@ -75,23 +80,10 @@ def inspect(now=None):
         )
         return result
 
-    attempted = {
-        (
-            row["player_key"],
-            row["game_start"],
-            row["window"],
-        )
-        for row in history["verifications"]
-    }
-
     eligible = [
         row
         for row in result["candidates"]
-        if (
-            row["player_key"],
-            verification_identity(row),
-            row["window"],
-        ) not in attempted
+        if not already_attempted(target_date, row)
     ]
 
     result["candidates"] = eligible
