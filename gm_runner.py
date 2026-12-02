@@ -226,6 +226,10 @@ def run(mode="report", target_date=None):
     from refresh_safety import refresh_lock
 
     with refresh_lock():
+        from refresh_recovery_guard import ensure_clear
+
+        ensure_clear()
+
         result = load_report(target_date)
 
         if result.get("date") != target_date:

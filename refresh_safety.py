@@ -211,6 +211,10 @@ def protected_refresh(mode, target_date, validator=None):
     """Lock refresh and roll back on a handled failure."""
 
     with refresh_lock():
+        import refresh_recovery_guard as recovery_guard
+
+        recovery_guard.ensure_clear()
+
         from api_protection import enabled
         from refresh_cooldown import reserve_refresh
 
@@ -228,6 +232,8 @@ def protected_refresh(mode, target_date, validator=None):
         }
 
         event["refresh_id"] = snapshot.name
+
+        recovery_guard.begin(event)
 
         try:
             from refresh_context import refresh_context
@@ -258,6 +264,8 @@ def protected_refresh(mode, target_date, validator=None):
 
             event["finished_at"] = timestamp()
             record_event(event)
+
+            recovery_guard.finish()
 
             raise
 
@@ -323,6 +331,8 @@ def protected_refresh(mode, target_date, validator=None):
                 event["data_quality"] = "CACHED"
 
             record_event(event)
+
+            recovery_guard.finish()
 
             prune_snapshots()
 

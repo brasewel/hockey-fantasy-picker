@@ -40,7 +40,30 @@ def write(name, value):
 
 
 def run(script, *args):
-    subprocess.run([sys.executable, str(BASE_DIR / script), *args], cwd=BASE_DIR, check=True)
+    import os
+
+    timeout = int(
+        os.environ.get(
+            "FANTASY_GM_SUBPROCESS_TIMEOUT",
+            "1800",
+        )
+    )
+
+    if not 1 <= timeout <= 7200:
+        raise ValueError(
+            "Invalid subprocess timeout."
+        )
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(BASE_DIR / script),
+            *args,
+        ],
+        cwd=BASE_DIR,
+        check=True,
+        timeout=timeout,
+    )
 
 
 def _refresh_enhanced(target_date=None):

@@ -18,6 +18,22 @@ from refresh_cooldown import RefreshCooldown
 class GMRunnerTests(unittest.TestCase):
 
     def setUp(self):
+
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        recovery_temp = tempfile.TemporaryDirectory()
+        self.addCleanup(recovery_temp.cleanup)
+
+        recovery_patch = patch(
+            "refresh_recovery_guard.MARKER",
+            Path(recovery_temp.name) / "active_refresh.json",
+        )
+
+        recovery_patch.start()
+        self.addCleanup(recovery_patch.stop)
+
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
 

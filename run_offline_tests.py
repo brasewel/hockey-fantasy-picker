@@ -50,6 +50,9 @@ TEST_MODULES = (
     "test_gm_run_health",
     "test_api_emergency_guard",
     "test_gm_interruptions",
+    "test_refresh_recovery_guard",
+    "test_refresh_recovery_integration",
+    "test_refresh_subprocess",
 )
 
 

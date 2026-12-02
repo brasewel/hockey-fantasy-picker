@@ -13,6 +13,22 @@ import refresh_safety as safety
 class RefreshSafetyTests(unittest.TestCase):
 
     def setUp(self):
+
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        recovery_temp = tempfile.TemporaryDirectory()
+        self.addCleanup(recovery_temp.cleanup)
+
+        recovery_patch = patch(
+            "refresh_recovery_guard.MARKER",
+            Path(recovery_temp.name) / "active_refresh.json",
+        )
+
+        recovery_patch.start()
+        self.addCleanup(recovery_patch.stop)
+
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
