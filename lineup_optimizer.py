@@ -263,6 +263,14 @@ def analyze_lineup(date=None):
                 game["start"]
                 if game else "-"
             ),
+            "nhl_game_id": (
+                game.get("nhl_game_id")
+                if game else None
+            ),
+            "game_start_utc": (
+                game.get("game_start_utc")
+                if game else None
+            ),
             "has_game": game is not None,
             "locked": (
                 game["locked"]

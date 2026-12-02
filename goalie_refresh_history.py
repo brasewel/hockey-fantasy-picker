@@ -49,6 +49,29 @@ def initialize(db):
     """)
 
 
+
+def verification_identity(row):
+    game_id = row.get("nhl_game_id")
+
+    if game_id is not None:
+        if isinstance(game_id, bool):
+            raise ValueError("Invalid NHL game identity.")
+
+        value = str(game_id)
+
+        if not value.isdigit() or int(value) <= 0:
+            raise ValueError("Invalid NHL game identity.")
+
+        return "nhl:" + str(int(value))
+
+    start = datetime.fromisoformat(row["game_start"])
+
+    if start.utcoffset() is None:
+        raise ValueError("Game start timezone missing.")
+
+    return start.astimezone(EASTERN).isoformat()
+
+
 def validate_candidates(candidates):
     if not isinstance(candidates, list):
         raise ValueError("Invalid candidate collection.")
@@ -84,7 +107,7 @@ def validate_candidates(candidates):
 
         key = (
             player_key,
-            normalized["game_start"],
+            verification_identity(normalized),
             window,
         )
 
@@ -178,7 +201,7 @@ def reserve(target_date, candidates, now=None):
                 """, (
                     target_date,
                     row["player_key"],
-                    row["game_start"],
+                    verification_identity(row),
                     row["window"],
                 )).fetchone()
 
@@ -219,7 +242,7 @@ def reserve(target_date, candidates, now=None):
                 """, (
                     target_date,
                     row["player_key"],
-                    row["game_start"],
+                    verification_identity(row),
                     row["window"],
                     attempt_id,
                 ))

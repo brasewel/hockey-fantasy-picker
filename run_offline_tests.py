@@ -56,6 +56,8 @@ TEST_MODULES = (
     "test_goalie_refresh_policy",
     "test_goalie_refresh_history",
     "test_gm_pregame",
+    "test_goalie_game_identity",
+    "test_gm_pregame_execution",
 )
 
 

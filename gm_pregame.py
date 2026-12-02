@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from goalie_refresh_policy import evaluate_snapshot
-from goalie_refresh_history import summary
+from goalie_refresh_history import summary, verification_identity
 from refresh_recovery_guard import ensure_clear
 from refresh_safety import refresh_lock
 
@@ -89,7 +89,7 @@ def inspect(now=None):
         for row in result["candidates"]
         if (
             row["player_key"],
-            row["game_start"],
+            verification_identity(row),
             row["window"],
         ) not in attempted
     ]
@@ -150,7 +150,33 @@ def main():
         help="Optional ISO timestamp for offline simulation.",
     )
 
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Execute an eligible protected refresh.",
+    )
+
     args = parser.parse_args()
+
+    if args.execute and args.now:
+        parser.error(
+            "--execute cannot be combined with --now."
+        )
+
+    if args.execute:
+        from gm_pregame_execution import execute
+
+        try:
+            result = execute()
+            print(json.dumps(result, indent=2))
+            return result["exit_code"]
+
+        except Exception as exc:
+            print(
+                "Pre-game execution failed:",
+                type(exc).__name__,
+            )
+            return 1
 
     try:
         now = (

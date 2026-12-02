@@ -96,6 +96,8 @@ def evaluate_goalie(goalie, target_date, now=None):
         "window": None,
         "minutes_to_start": None,
         "game_start": None,
+        "nhl_game_id": goalie.get("nhl_game_id"),
+        "authoritative_game_time": False,
     }
 
     if (
@@ -135,10 +137,19 @@ def evaluate_goalie(goalie, target_date, now=None):
         return result
 
     try:
-        start = parse_game_start(
-            target_date,
-            goalie.get("start_time"),
-        )
+        if goalie.get("game_start_utc") is not None:
+            start = parse_timestamp(
+                goalie["game_start_utc"]
+            ).astimezone(EASTERN)
+
+            if start.date().isoformat() != target_date:
+                raise ValueError("Game date mismatch.")
+
+        else:
+            start = parse_game_start(
+                target_date,
+                goalie.get("start_time"),
+            )
 
     except (AttributeError, TypeError, ValueError):
         result.update(
@@ -151,6 +162,9 @@ def evaluate_goalie(goalie, target_date, now=None):
 
     result.update(
         game_start=start.isoformat(),
+        authoritative_game_time=(
+            goalie.get("game_start_utc") is not None
+        ),
         minutes_to_start=round(minutes, 2),
     )
 
