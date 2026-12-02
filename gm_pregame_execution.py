@@ -1,77 +1,34 @@
-"""Protected execution of schedule-aware pre-game refreshes."""
+"""Protected schedule-aware pre-game refresh."""
 
 import os
-import sys
 
-from datetime import datetime
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
 
 import gm_runner
 import goalie_refresh_history as history
 
-from api_emergency_guard import ensure_available
-from refresh_recovery_guard import ensure_clear
-
-
-EASTERN = ZoneInfo("America/Toronto")
-
-OUTCOMES = {
-    0: "SUCCESS",
-    1: "FAILED",
-    2: "PARTIAL",
-    3: "COOLDOWN",
-}
-
-
-def authoritative_candidate(row):
-    if row.get("authoritative_game_time") is not True:
-        return False
-
-    if row.get("nhl_game_id") is None:
-        return False
-
-    try:
-        identity = history.verification_identity(row)
-
-    except (TypeError, ValueError, KeyError):
-        return False
-
-    return identity.startswith("nhl:")
-
-
-def run_protected_refresh(target_date):
-    with patch.dict(os.environ, {
-        "FANTASY_GM_API_PROTECTION": "1",
-        "FANTASY_GM_SUBPROCESS_TIMEOUT": "300",
-    }):
-        with patch.object(sys, "argv", [
-            "gm_runner.py",
-            "--mode",
-            "quick",
-            "--date",
-            target_date,
-        ]):
-            return gm_runner.main()
+from gm_interruptions import graceful_interruptions
+from gm_pregame_authorization import (
+    PreGameAuthorization,
+    PreGameSkipped,
+    PreGameBlocked,
+)
 
 
 def execute():
     from gm_pregame import inspect
 
-    now = datetime.now(EASTERN)
-
-    inspection = inspect(now)
+    inspection = inspect()
 
     result = {
         "date": inspection["date"],
-        "evaluated_at": now.isoformat(),
+        "evaluated_at": inspection["evaluated_at"],
         "decision": inspection["decision"],
         "reason": inspection["reason"],
         "attempt_id": None,
-        "candidates": [],
         "refresh_invoked": False,
-        "exit_code": 0,
         "automatic_transactions": False,
+        "exit_code": 0,
     }
 
     if inspection["decision"] == "BLOCK":
@@ -81,67 +38,66 @@ def execute():
     if inspection["decision"] != "REFRESH":
         return result
 
-    candidates = [
-        row
-        for row in inspection["candidates"]
-        if authoritative_candidate(row)
-    ]
-
-    if not candidates:
-        result.update(
-            decision="BLOCK",
-            reason="AUTHORITATIVE_GAME_EVIDENCE_REQUIRED",
-            exit_code=2,
-        )
-        return result
-
-    ensure_clear()
-    ensure_available()
-
-    reservation = history.reserve(
-        inspection["date"],
-        candidates,
-        now=datetime.now(EASTERN),
+    authorization = PreGameAuthorization(
+        inspection["date"]
     )
 
-    if not reservation["allowed"]:
-        result.update(
-            decision="SKIP",
-            reason=reservation["reason"],
-        )
-        return result
-
-    attempt_id = reservation["attempt_id"]
-
-    result.update(
-        attempt_id=attempt_id,
-        candidates=reservation["candidates"],
-    )
+    outcome = "FAILED"
 
     try:
-        result["refresh_invoked"] = True
+        with patch.dict(os.environ, {
+            "FANTASY_GM_API_PROTECTION": "1",
+            "FANTASY_GM_SUBPROCESS_TIMEOUT": "300",
+        }):
+            with graceful_interruptions():
+                code = gm_runner.run(
+                    mode="quick",
+                    target_date=inspection["date"],
+                    preflight=authorization.preflight,
+                    authorize=authorization.authorize,
+                )
 
-        code = run_protected_refresh(
-            inspection["date"]
+        outcomes = {
+            0: "SUCCESS",
+            1: "FAILED",
+            2: "PARTIAL",
+            3: "COOLDOWN",
+        }
+
+        if code not in outcomes:
+            raise RuntimeError("Unexpected runner exit code.")
+
+        outcome = outcomes[code]
+
+        result.update(
+            decision=outcome,
+            reason="PROTECTED_REFRESH_" + outcome,
+            exit_code=code,
         )
 
-        if code not in OUTCOMES:
-            raise RuntimeError(
-                "Unexpected GM runner exit code."
-            )
+    except PreGameSkipped as exc:
+        result.update(
+            decision="SKIP",
+            reason=str(exc),
+            exit_code=0,
+        )
 
-    except BaseException:
-        history.finish(attempt_id, "FAILED")
-        raise
+    except PreGameBlocked as exc:
+        outcome = "BLOCKED"
 
-    outcome = OUTCOMES[code]
+        result.update(
+            decision="BLOCK",
+            reason=str(exc),
+            exit_code=2,
+        )
 
-    history.finish(attempt_id, outcome)
+    finally:
+        attempt_id = authorization.attempt_id
 
-    result.update(
-        decision=outcome,
-        reason="PROTECTED_REFRESH_" + outcome,
-        exit_code=code,
-    )
+        result["attempt_id"] = attempt_id
+        result["refresh_invoked"] = attempt_id is not None
+
+        if attempt_id is not None:
+            history.finish(attempt_id, outcome)
 
     return result

@@ -64,12 +64,13 @@ def atomic_write(path, content):
             temporary.unlink(missing_ok=True)
 
 
-def refresh_daily(target_date):
+def refresh_daily(target_date, **callbacks):
     from refresh import refresh_mode
 
     return refresh_mode(
         "quick",
         target_date,
+        **callbacks,
     )
 
 
@@ -146,7 +147,7 @@ def save_report(result, metadata):
     }
 
 
-def run(mode="report", target_date=None):
+def run(mode="report", target_date=None, **callbacks):
     if mode not in ("report", "quick"):
         raise ValueError("Unsupported GM runner mode.")
 
@@ -181,7 +182,7 @@ def run(mode="report", target_date=None):
             from refresh_cooldown import RefreshCooldown
 
             try:
-                daily = refresh_daily(target_date)
+                daily = refresh_daily(target_date, **callbacks)
 
             except RefreshCooldown:
                 print(

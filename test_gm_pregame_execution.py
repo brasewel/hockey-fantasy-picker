@@ -4,36 +4,22 @@ import os
 import sys
 import unittest
 
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import gm_pregame
 import gm_pregame_execution as execution
+import gm_pregame_authorization as authorization
 
 
 class GMPreGameExecutionTests(unittest.TestCase):
 
     def setUp(self):
-        self.candidate = {
-            "player_key": "goalie-a",
-            "decision": "REFRESH",
-            "nhl_game_id": 2026020456,
-            "authoritative_game_time": True,
-            "game_start": "2026-12-01T19:00:00-05:00",
-            "window": "INITIAL",
-        }
-
         self.inspection = {
             "date": "2026-12-01",
+            "evaluated_at": "2026-12-01T18:00:00-05:00",
             "decision": "REFRESH",
             "reason": "GOALIE_VERIFICATION_DUE",
-            "candidates": [self.candidate],
-        }
-
-        self.reservation = {
-            "allowed": True,
-            "reason": "RESERVED",
-            "attempt_id": "test-attempt",
-            "candidates": [self.candidate],
+            "candidates": [],
         }
 
         patches = {
@@ -42,27 +28,18 @@ class GMPreGameExecutionTests(unittest.TestCase):
                 "inspect",
                 return_value=self.inspection,
             ),
-            "reserve": patch.object(
-                execution.history,
-                "reserve",
-                return_value=self.reservation,
+            "auth": patch.object(
+                execution,
+                "PreGameAuthorization",
+            ),
+            "runner": patch.object(
+                execution.gm_runner,
+                "run",
+                side_effect=self.successful_run,
             ),
             "finish": patch.object(
                 execution.history,
                 "finish",
-            ),
-            "recovery": patch.object(
-                execution,
-                "ensure_clear",
-            ),
-            "emergency": patch.object(
-                execution,
-                "ensure_available",
-            ),
-            "refresh": patch.object(
-                execution,
-                "run_protected_refresh",
-                return_value=0,
             ),
         }
 
@@ -70,18 +47,32 @@ class GMPreGameExecutionTests(unittest.TestCase):
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
 
+        self.auth.return_value.attempt_id = None
+
+    def successful_run(self, **kwargs):
+        kwargs["preflight"]()
+        kwargs["authorize"]()
+        self.auth.return_value.attempt_id = "test-attempt"
+        return 0
+
     def test_successful_refresh(self):
         result = execution.execute()
 
         self.assertEqual(result["decision"], "SUCCESS")
         self.assertTrue(result["refresh_invoked"])
 
-        self.refresh.assert_called_once_with(
-            self.inspection["date"]
-        )
-
         self.finish.assert_called_once_with(
             "test-attempt", "SUCCESS"
+        )
+
+    def test_callbacks_forwarded(self):
+        execution.execute()
+
+        self.runner.assert_called_once_with(
+            mode="quick",
+            target_date=self.inspection["date"],
+            preflight=self.auth.return_value.preflight,
+            authorize=self.auth.return_value.authorize,
         )
 
     def test_skip_never_refreshes(self):
@@ -90,8 +81,8 @@ class GMPreGameExecutionTests(unittest.TestCase):
         result = execution.execute()
 
         self.assertEqual(result["decision"], "SKIP")
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
+        self.runner.assert_not_called()
+        self.finish.assert_not_called()
 
     def test_block_never_refreshes(self):
         self.inspection["decision"] = "BLOCK"
@@ -99,94 +90,44 @@ class GMPreGameExecutionTests(unittest.TestCase):
         result = execution.execute()
 
         self.assertEqual(result["exit_code"], 2)
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
+        self.runner.assert_not_called()
 
-    def test_legacy_timestamp_blocks_execution(self):
-        self.candidate["authoritative_game_time"] = False
-
-        result = execution.execute()
-
-        self.assertEqual(result["decision"], "BLOCK")
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
-
-    def test_missing_game_id_blocks_execution(self):
-        self.candidate["nhl_game_id"] = None
-
-        result = execution.execute()
-
-        self.assertEqual(result["decision"], "BLOCK")
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
-
-    def test_invalid_game_id_blocks_execution(self):
-        self.candidate["nhl_game_id"] = "invalid"
-
-        result = execution.execute()
-
-        self.assertEqual(result["decision"], "BLOCK")
-        self.refresh.assert_not_called()
-
-    def test_recovery_guard_blocks_execution(self):
-        self.recovery.side_effect = RuntimeError(
-            "Unresolved recovery"
-        )
-
-        with self.assertRaises(RuntimeError):
-            execution.execute()
-
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
-
-    def test_emergency_guard_blocks_execution(self):
-        self.emergency.side_effect = RuntimeError(
-            "Emergency stop"
-        )
-
-        with self.assertRaises(RuntimeError):
-            execution.execute()
-
-        self.reserve.assert_not_called()
-        self.refresh.assert_not_called()
-
-    def test_duplicate_reservation_skips_refresh(self):
-        self.reservation.update(
-            allowed=False,
-            reason="ALREADY_ATTEMPTED",
+    def test_changed_eligibility_skips(self):
+        self.runner.side_effect = authorization.PreGameSkipped(
+            "NO_REFRESH_REQUIRED"
         )
 
         result = execution.execute()
 
         self.assertEqual(result["decision"], "SKIP")
-        self.refresh.assert_not_called()
+        self.assertEqual(result["exit_code"], 0)
+        self.finish.assert_not_called()
 
-    def test_daily_limit_skips_refresh(self):
-        self.reservation.update(
-            allowed=False,
-            reason="DAILY_LIMIT_REACHED",
+    def test_missing_authoritative_evidence_blocks(self):
+        self.runner.side_effect = authorization.PreGameBlocked(
+            "AUTHORITATIVE_GAME_EVIDENCE_REQUIRED"
         )
 
         result = execution.execute()
 
-        self.assertEqual(
-            result["reason"], "DAILY_LIMIT_REACHED"
-        )
+        self.assertEqual(result["decision"], "BLOCK")
+        self.assertEqual(result["exit_code"], 2)
+        self.finish.assert_not_called()
 
-        self.refresh.assert_not_called()
+    def test_cooldown_consumes_no_attempt(self):
+        self.runner.side_effect = None
+        self.runner.return_value = 3
 
-    def test_reservation_failure_prevents_refresh(self):
-        self.reserve.side_effect = OSError(
-            "Storage unavailable"
-        )
+        result = execution.execute()
 
-        with self.assertRaises(OSError):
-            execution.execute()
-
-        self.refresh.assert_not_called()
+        self.assertEqual(result["decision"], "COOLDOWN")
+        self.assertIsNone(result["attempt_id"])
+        self.finish.assert_not_called()
 
     def test_partial_outcome_recorded(self):
-        self.refresh.return_value = 2
+        self.auth.return_value.attempt_id = "test-attempt"
+        self.runner.side_effect = None
+        self.runner.return_value = 2
 
         result = execution.execute()
 
@@ -196,19 +137,10 @@ class GMPreGameExecutionTests(unittest.TestCase):
             "test-attempt", "PARTIAL"
         )
 
-    def test_cooldown_outcome_recorded(self):
-        self.refresh.return_value = 3
-
-        result = execution.execute()
-
-        self.assertEqual(result["decision"], "COOLDOWN")
-
-        self.finish.assert_called_once_with(
-            "test-attempt", "COOLDOWN"
-        )
-
     def test_failed_outcome_recorded(self):
-        self.refresh.return_value = 1
+        self.auth.return_value.attempt_id = "test-attempt"
+        self.runner.side_effect = None
+        self.runner.return_value = 1
 
         result = execution.execute()
 
@@ -218,10 +150,17 @@ class GMPreGameExecutionTests(unittest.TestCase):
             "test-attempt", "FAILED"
         )
 
-    def test_refresh_exception_recorded(self):
-        self.refresh.side_effect = RuntimeError(
-            "Simulated failure"
-        )
+    def test_failure_before_reservation(self):
+        self.runner.side_effect = RuntimeError("Failure")
+
+        with self.assertRaises(RuntimeError):
+            execution.execute()
+
+        self.finish.assert_not_called()
+
+    def test_failure_after_reservation(self):
+        self.auth.return_value.attempt_id = "test-attempt"
+        self.runner.side_effect = RuntimeError("Failure")
 
         with self.assertRaises(RuntimeError):
             execution.execute()
@@ -231,7 +170,9 @@ class GMPreGameExecutionTests(unittest.TestCase):
         )
 
     def test_unexpected_exit_code_rejected(self):
-        self.refresh.return_value = 99
+        self.auth.return_value.attempt_id = "test-attempt"
+        self.runner.side_effect = None
+        self.runner.return_value = 99
 
         with self.assertRaises(RuntimeError):
             execution.execute()
@@ -240,12 +181,38 @@ class GMPreGameExecutionTests(unittest.TestCase):
             "test-attempt", "FAILED"
         )
 
+    def test_api_protection_enabled(self):
+        def run(**kwargs):
+            self.assertEqual(
+                os.environ["FANTASY_GM_API_PROTECTION"],
+                "1",
+            )
+
+            self.assertEqual(
+                os.environ["FANTASY_GM_SUBPROCESS_TIMEOUT"],
+                "300",
+            )
+
+            return self.successful_run(**kwargs)
+
+        self.runner.side_effect = run
+        execution.execute()
+
+    def test_environment_restored(self):
+        with patch.dict(os.environ, {
+            "FANTASY_GM_API_PROTECTION": "0",
+        }):
+            execution.execute()
+
+            self.assertEqual(
+                os.environ["FANTASY_GM_API_PROTECTION"],
+                "0",
+            )
+
     def test_automatic_transactions_disabled(self):
         result = execution.execute()
 
-        self.assertFalse(
-            result["automatic_transactions"]
-        )
+        self.assertFalse(result["automatic_transactions"])
 
     def test_historical_execution_rejected(self):
         with patch.object(sys, "argv", [
@@ -257,67 +224,7 @@ class GMPreGameExecutionTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 gm_pregame.main()
 
-        self.refresh.assert_not_called()
-
-
-class ProtectedRefreshAdapterTests(unittest.TestCase):
-
-    def test_adapter_enables_protection(self):
-        def main():
-            self.assertEqual(
-                os.environ["FANTASY_GM_API_PROTECTION"],
-                "1",
-            )
-
-            self.assertEqual(
-                os.environ["FANTASY_GM_SUBPROCESS_TIMEOUT"],
-                "300",
-            )
-
-            self.assertEqual(
-                sys.argv[-4:],
-                [
-                    "--mode",
-                    "quick",
-                    "--date",
-                    "2026-12-01",
-                ],
-            )
-
-            return 0
-
-        with patch.object(
-            execution.gm_runner,
-            "main",
-            side_effect=main,
-        ):
-            result = execution.run_protected_refresh(
-                "2026-12-01"
-            )
-
-        self.assertEqual(result, 0)
-
-    def test_adapter_restores_environment(self):
-        original_argv = list(sys.argv)
-
-        with patch.dict(os.environ, {
-            "FANTASY_GM_API_PROTECTION": "0",
-        }):
-            with patch.object(
-                execution.gm_runner,
-                "main",
-                return_value=0,
-            ):
-                execution.run_protected_refresh(
-                    "2026-12-01"
-                )
-
-            self.assertEqual(
-                os.environ["FANTASY_GM_API_PROTECTION"],
-                "0",
-            )
-
-        self.assertEqual(sys.argv, original_argv)
+        self.runner.assert_not_called()
 
 
 if __name__ == "__main__":
