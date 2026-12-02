@@ -53,6 +53,9 @@ TEST_MODULES = (
     "test_refresh_recovery_guard",
     "test_refresh_recovery_integration",
     "test_refresh_subprocess",
+    "test_goalie_refresh_policy",
+    "test_goalie_refresh_history",
+    "test_gm_pregame",
 )
 
 

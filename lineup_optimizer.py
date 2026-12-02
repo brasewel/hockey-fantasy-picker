@@ -135,6 +135,8 @@ def fetch_schedule(date):
         ]:
             schedule[team] = {
                 "opponent": opponent,
+                "nhl_game_id": game.get("id"),
+                "game_start_utc": start.isoformat(),
                 "start": start.astimezone(
                     EASTERN
                 ).strftime("%I:%M %p"),
