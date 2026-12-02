@@ -139,6 +139,17 @@ def _refresh_mode(mode, target_date):
         for name in ('league_analysis.json', 'player_analysis.json', 'transaction_analysis.json'):
             read(name)
 
+        if mode == "quick":
+            from games_limits import load_games_usage
+
+            if load_games_usage()["stale"]:
+                print(
+                    "Games usage is stale. "
+                    "Refreshing daily lineup only.",
+                    flush=True,
+                )
+                return
+
         try:
             load_enhanced(target_date)
             print(
@@ -186,8 +197,26 @@ def resolve_target_date(target_date=None):
     ).isoformat()
 
 
-def validate_refresh_outputs(target_date):
+def validate_refresh_outputs(
+    target_date, *, daily_only=False
+):
     validate_json_files()
+
+    if daily_only:
+        daily = load_daily_snapshot(target_date)
+
+        if daily is None:
+            raise RuntimeError(
+                "Daily snapshot validation failed."
+            )
+
+        print(
+            "Daily snapshot validated. "
+            "Championship analysis requires updated games usage.",
+            flush=True,
+        )
+        return
+
     load_enhanced(target_date)
 
     from collection_validator import (
@@ -324,6 +353,13 @@ def refresh_mode(
 
     target_date = resolve_target_date(target_date)
 
+    from games_limits import load_games_usage
+
+    daily_only = (
+        mode == "quick"
+        and load_games_usage()["stale"]
+    )
+
     with protected_refresh(
         mode,
         target_date,
@@ -335,8 +371,12 @@ def refresh_mode(
             {"authorize": authorize}
             if authorize is not None else {}
         ),
-        validator=lambda: validate_refresh_outputs(
-            target_date
+        validator=lambda: (
+            validate_refresh_outputs(
+                target_date, daily_only=True
+            )
+            if daily_only
+            else validate_refresh_outputs(target_date)
         ),
     ):
         _refresh_mode(mode, target_date)
@@ -380,12 +420,44 @@ def _generate_daily_snapshot(target_date):
     if not isinstance(feed, dict) or "goalies" not in feed:
         raise RuntimeError("Invalid goalie provider response.")
 
+    scheduled_goalies = [
+        goalie for goalie in result["goalies"]
+        if goalie.get("has_game")
+    ]
+
+    game_ids = {
+        str(goalie["nhl_game_id"])
+        for goalie in scheduled_goalies
+        if goalie.get("nhl_game_id") is not None
+    }
+
+    identities_complete = all(
+        goalie.get("nhl_game_id") is not None
+        for goalie in scheduled_goalies
+    )
+
+    relevant_warnings = []
+
+    for warning in feed.get("warnings") or []:
+        unrelated = (
+            isinstance(warning, dict)
+            and warning.get("code")
+                == "model_projection_unavailable"
+            and warning.get("nhl_game_id") is not None
+            and identities_complete
+            and str(warning["nhl_game_id"]) not in game_ids
+        )
+
+        if not unrelated:
+            relevant_warnings.append(warning)
+
     result["goalies"] = feed["goalies"]
     result["goalie_feed"] = feed
+    result["relevant_goalie_warnings"] = relevant_warnings
 
     result["refresh_quality"] = (
         "PARTIAL"
-        if feed.get("error") or feed.get("warnings")
+        if feed.get("error") or relevant_warnings
         else "COMPLETE"
     )
 

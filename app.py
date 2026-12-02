@@ -1,4 +1,7 @@
 import json
+import os
+
+os.environ["FANTASY_GM_API_PROTECTION"] = "1"
 from pathlib import Path
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -110,9 +113,14 @@ if mode:
 
 if st.session_state.get("refresh_notice"):
     st.sidebar.info(st.session_state["refresh_notice"])
-if not st.session_state.get("gm_daily") or st.session_state["gm_daily"].get("date") != str(gm_date):
-    saved = load_daily_snapshot(str(gm_date))
-    if saved:
+saved = load_daily_snapshot(str(gm_date))
+if saved:
+    current = st.session_state.get("gm_daily") or {}
+
+    if (
+        current.get("date") != saved.get("date")
+        or current.get("generated_at") != saved.get("generated_at")
+    ):
         st.session_state["gm_daily"] = saved
         st.session_state["daily_analysis"] = saved
 
