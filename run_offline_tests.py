@@ -62,10 +62,13 @@ TEST_MODULES = (
     "test_gm_pregame_authorization",
     "test_refresh_callbacks",
     "test_daily_standings",
+    "test_gm_pushbullet",
 )
 
 
 def main():
+    import os
+    os.environ["PUSHBULLET_ACCESS_TOKEN"] = ""
     blocked_attempts = []
 
     def block_network(*args, **kwargs):

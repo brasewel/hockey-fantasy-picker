@@ -324,6 +324,10 @@ def run(mode="report", target_date=None, **callbacks):
 
     print("\nNo automatic Yahoo transactions.")
 
+    if mode == "quick":
+        from gm_pushbullet import notify
+        notify(result, pregame=bool(callbacks))
+
     return exit_code
 
 
