@@ -94,6 +94,58 @@ class RefreshPipelineTests(unittest.TestCase):
             ],
         )
 
+    def test_stale_usage_quick_refresh_inside_lock(self):
+        result = {
+            "date": TARGET_DATE,
+            "refresh_quality": "COMPLETE",
+        }
+
+        def generate(target_date):
+            self.events.append("daily analysis")
+            return result
+
+        def validate(target_date, *, daily_only=False):
+            self.assertEqual(target_date, TARGET_DATE)
+            self.assertTrue(daily_only)
+            self.events.append("validated")
+
+        with (
+            patch(
+                "analysis.championship.games_limits.load_games_usage",
+                return_value={"stale": True},
+            ),
+            patch.object(
+                refresh,
+                "_generate_daily_snapshot",
+                side_effect=generate,
+            ),
+            patch.object(
+                refresh,
+                "validate_refresh_outputs",
+                side_effect=validate,
+            ) as validator,
+        ):
+            actual = refresh.refresh_mode(
+                "quick", TARGET_DATE
+            )
+
+        self.assertEqual(actual, result)
+        validator.assert_called_once_with(
+            TARGET_DATE, daily_only=True
+        )
+
+        self.assertEqual(
+            self.events,
+            [
+                "lock acquired",
+                "core analysis",
+                "daily analysis",
+                "validated",
+                "success",
+                "lock released",
+            ],
+        )
+
     def test_full_daily_inside_lock(self):
         result = {"date": TARGET_DATE}
 

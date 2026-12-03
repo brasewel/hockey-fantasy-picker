@@ -128,6 +128,58 @@ class CacheEfficiencyTests(unittest.TestCase):
 
         full.assert_not_called()
 
+    def test_quick_skips_enhanced_when_usage_stale(self):
+        with (
+            patch(
+                "analysis.championship.games_limits.load_games_usage",
+                return_value={"stale": True},
+            ),
+            patch.object(refresh, "read"),
+            patch.object(refresh, "load_enhanced") as load,
+            patch.object(refresh, "_refresh_enhanced") as rebuild,
+            patch.object(refresh, "_refresh_data") as full,
+        ):
+            refresh._refresh_mode("quick", self.date)
+
+        load.assert_not_called()
+        rebuild.assert_not_called()
+        full.assert_not_called()
+
+    def test_daily_only_validation_accepts_snapshot(self):
+        with (
+            patch.object(refresh, "validate_json_files") as validate,
+            patch.object(
+                refresh,
+                "load_daily_snapshot",
+                return_value={"date": self.date},
+            ) as daily,
+            patch.object(refresh, "load_enhanced") as enhanced,
+        ):
+            refresh.validate_refresh_outputs(
+                self.date, daily_only=True
+            )
+
+        validate.assert_called_once_with()
+        daily.assert_called_once_with(self.date)
+        enhanced.assert_not_called()
+
+    def test_daily_only_validation_rejects_missing_snapshot(self):
+        with (
+            patch.object(refresh, "validate_json_files"),
+            patch.object(
+                refresh,
+                "load_daily_snapshot",
+                return_value=None,
+            ),
+            patch.object(refresh, "load_enhanced") as enhanced,
+        ):
+            with self.assertRaises(RuntimeError):
+                refresh.validate_refresh_outputs(
+                    self.date, daily_only=True
+                )
+
+        enhanced.assert_not_called()
+
     def test_full_refresh_preserved(self):
         with patch.object(
             refresh, "_refresh_data"
