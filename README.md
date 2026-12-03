@@ -45,15 +45,15 @@ Before collecting data, compare your Yahoo league settings with these assumption
 
 | Setting | Reference league | Where to review |
 | --- | --- | --- |
-| League/team identity | Your own Yahoo keys | `.env`, `config.py`; legacy `decision_engine.py` contains a fixed team key |
-| Number of teams | 10 | `fetch_league.py`, `league_analyzer.py`, `collection_validator.py`, `daily_standings.py`; other scoring and display assumptions |
-| Starting skaters | 2 C, 2 LW, 2 RW, 4 D | `lineup_optimizer.py`, `roster_simulator.py`, `trade_intelligence.py`, `app.py` |
-| Goalies | 2 starting slots | `goalie_optimizer.py`, goalie workload and championship modules |
-| Bench / IR | 4 bench, 2 IR in reference league | Yahoo settings; `roster_opportunities.py` reads capacity; review related tests |
-| Season games caps | C/LW/RW/G: 168 each; D: 336 | `games_limits.py`, dashboard tracker and related simulations |
-| Season | 2026–27, forecast end April 10, 2027 | `fetch_season_stats.py`, `games_limits.py`, season-dependent collectors |
-| Scoring | G, A, +/-, PPP, SOG, BLK, W, GAA, SV%, SHO | `league_analyzer.py`, category strategy, player and transaction models |
-| Protected core | Original manager's explicit player IDs | `transaction_guard.py` (`protected_players`); replace with your own core before using drop advice |
+| League/team identity | Your own Yahoo keys | `.env`, `config.py`; legacy `scripts/decision_engine.py` contains a fixed team key |
+| Number of teams | 10 | `collectors/yahoo/fetch_league.py`, `analysis/championship/league_analyzer.py`, `infrastructure/collection_validator.py`, `analysis/championship/daily_standings.py`; other scoring and display assumptions |
+| Starting skaters | 2 C, 2 LW, 2 RW, 4 D | `analysis/skaters/lineup_optimizer.py`, `analysis/skaters/roster_simulator.py`, `analysis/trades/trade_intelligence.py`, `app.py` |
+| Goalies | 2 starting slots | `analysis/goalies/goalie_optimizer.py`, goalie workload and championship modules |
+| Bench / IR | 4 bench, 2 IR in reference league | Yahoo settings; `analysis/skaters/roster_opportunities.py` reads capacity; review related tests |
+| Season games caps | C/LW/RW/G: 168 each; D: 336 | `analysis/championship/games_limits.py`, dashboard tracker and related simulations |
+| Season | 2026–27, forecast end April 10, 2027 | `collectors/yahoo/fetch_season_stats.py`, `analysis/championship/games_limits.py`, season-dependent collectors |
+| Scoring | G, A, +/-, PPP, SOG, BLK, W, GAA, SV%, SHO | `analysis/championship/league_analyzer.py`, category strategy, player and transaction models |
+| Protected core | Original manager's explicit player IDs | `analysis/trades/transaction_guard.py` (`protected_players`); replace with your own core before using drop advice |
 | Time zone | America/Toronto (Eastern) | Date handling throughout the project; launchd calendar uses Mac local time |
 | Display name | Original team name in some headings | `app.py` and legacy dashboard/collector headings; `FANTASY_TEAM_NAME` in `.env` |
 
@@ -103,7 +103,7 @@ You can fill in the league and team keys after discovery below. `config.py` load
 
 ### 3. Prepare the local HTTPS callback and authorize
 
-`auth.py` expects `certs/cert.pem` and `certs/key.pem`. If you do not already have suitable local certificates, create a localhost-only self-signed pair:
+`collectors/yahoo/auth.py` expects `certs/cert.pem` and `certs/key.pem`. If you do not already have suitable local certificates, create a localhost-only self-signed pair:
 
 ```bash
 mkdir -p certs
@@ -113,7 +113,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
   -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
 chmod 600 certs/key.pem certs/cert.pem
 python config.py
-FANTASY_GM_API_PROTECTION=1 python auth.py
+FANTASY_GM_API_PROTECTION=1 python -m collectors.yahoo.auth
 ```
 
 Complete Yahoo consent in the browser. The callback is local HTTPS on port 8080 (or the registered port). A self-signed certificate may require local trust configuration; verify it belongs to your own localhost server and follow your device's security policy. Do not disable TLS verification globally. Once the success page appears, stop the authorization server with Ctrl+C. Tokens are stored locally in `tokens.json`; the client refreshes expiring access tokens as needed.
@@ -121,7 +121,7 @@ Complete Yahoo consent in the browser. The callback is local HTTPS on port 8080 
 ### 4. Discover your league and team keys
 
 ```bash
-FANTASY_GM_API_PROTECTION=1 python yahoo_client.py
+FANTASY_GM_API_PROTECTION=1 python -m collectors.yahoo.yahoo_client
 ```
 
 This lists your NHL leagues and saves `data/my_leagues.json`. Choose the correct season and league. Yahoo keys look like `<game_id>.l.<league_id>` and `<game_id>.l.<league_id>.t.<team_id>`; use the actual keys from your account, not these placeholders. The numeric game ID changes by season.
@@ -131,8 +131,8 @@ If the team key is not apparent in the saved response, enter the league key in `
 ```bash
 FANTASY_GM_API_PROTECTION=1 python - <<'PY'
 from config import LEAGUE_KEY
-from yahoo_client import YahooFantasyClient
-from yahoo_parser import parse_teams
+from collectors.yahoo.yahoo_client import YahooFantasyClient
+from collectors.yahoo.yahoo_parser import parse_teams
 for team in parse_teams(YahooFantasyClient().get_teams(LEAGUE_KEY)):
     print(team['team_key'], team['name'])
 PY
@@ -152,7 +152,7 @@ import json
 from datetime import datetime, date
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from games_limits import SEASON_LIMITS
+from analysis.championship.games_limits import SEASON_LIMITS
 p = Path('data/games_usage.json')
 if p.exists():
     raise SystemExit('Tracker already exists; update it in the dashboard instead.')
@@ -178,7 +178,7 @@ Start the protected full collection from the project directory:
 FANTASY_GM_API_PROTECTION=1 python - <<'PY'
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from refresh import refresh_mode
+from infrastructure.refresh import refresh_mode
 refresh_mode('full', datetime.now(ZoneInfo('America/Toronto')).date().isoformat())
 PY
 ```
@@ -190,12 +190,12 @@ This collects league settings, rosters, available players, season stats, recent 
 The full pipeline does not automatically collect all historical player records. Trade, sustainable waiver and IR analyses may be unavailable until a historical cache exists. After a successful initial collection and ownership validation, build the trade shortlist and collect a small batch of historical targets:
 
 ```bash
-python collection_validator.py
-python trade_intelligence.py
-FANTASY_GM_API_PROTECTION=1 python historical_intelligence.py --collect --max-players 5
+python -m infrastructure.collection_validator
+python -m analysis.trades.trade_intelligence
+FANTASY_GM_API_PROTECTION=1 python -m collectors.nhl.historical_intelligence --collect --max-players 5
 ```
 
-Then use **Analyze Cached Data** in the dashboard to rebuild dependent analyses. Historical coverage is incremental, not a complete league-wide history. Check API budgets before additional batches. Once watchlist/IR analysis exists, optional targeted commands are `historical_intelligence.py --collect-waivers --max-players 5` and `historical_intelligence.py --collect-ir --max-players 5`, both with protection enabled. Missing history must remain an uncertainty, not be treated as zero production.
+Then use **Analyze Cached Data** in the dashboard to rebuild dependent analyses. Historical coverage is incremental, not a complete league-wide history. Check API budgets before additional batches. Once watchlist/IR analysis exists, optional targeted commands are `python -m collectors.nhl.historical_intelligence --collect-waivers --max-players 5` and `python -m collectors.nhl.historical_intelligence --collect-ir --max-players 5`, both with protection enabled. Missing history must remain an uncertainty, not be treated as zero production.
 
 ### Open the dashboard
 
@@ -204,7 +204,7 @@ FANTASY_GM_API_PROTECTION=1 python -m streamlit run app.py \
   --server.address 127.0.0.1 --server.port 8501
 ```
 
-Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Use `app.py`, not the legacy `app_games_tracker.py`. Stop Streamlit with Ctrl+C. Background scheduled jobs do not require Streamlit to be running.
+Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Use `app.py`, not the legacy `dashboard/app_games_tracker.py`. Stop Streamlit with Ctrl+C. Background scheduled jobs do not require Streamlit to be running.
 
 ## Daily and weekly use
 
@@ -271,7 +271,7 @@ python gm_pregame.py
 python gm_pregame.py --execute
 ```
 
-Reports are written under `runtime/reports/YYYY-MM-DD/`, with a `latest.json` pointer to the newest text and JSON report. Do not use `gm_runner.py --mode full` (unsupported). Do not run `python refresh.py --help`: the legacy entry point does not implement help and can start a full collection.
+Reports are written under `runtime/reports/YYYY-MM-DD/`, with a `latest.json` pointer to the newest text and JSON report. Do not use `gm_runner.py --mode full` (unsupported). Do not run `python -m infrastructure.refresh --help`: the legacy entry point does not implement help and can start a full collection.
 
 ### Install the two local jobs
 
@@ -432,12 +432,12 @@ Pushbullet is a separate outbound service. Protected refreshes use locking, cool
 Read-only diagnostics (no external collection intended):
 
 ```bash
-python api_monitor.py
-python api_budget.py
-python api_emergency_guard.py
-python refresh_recovery_guard.py
-python goalie_refresh_history.py
-python games_limits.py
+python -m infrastructure.api_monitor
+python -m infrastructure.api_budget
+python -m infrastructure.api_emergency_guard
+python -m infrastructure.refresh_recovery_guard
+python -m automation.goalie_refresh_history
+python -m analysis.championship.games_limits
 python gm_pregame.py
 ```
 
@@ -464,19 +464,19 @@ flowchart TD
 
 | Modules | Responsibility |
 | --- | --- |
-| `config.py`, `auth.py`, `yahoo_client.py`, `yahoo_parser.py` | Configuration, OAuth, read-only API and normalization |
-| `fetch_league.py`, `complete_collection.py`, `fetch_season_stats.py`, `collection_validator.py` | League/player collection and ownership validation |
-| `league_analyzer.py`, `daily_standings.py`, `category_strategy.py` | Roto scoring, daily scoreboard and category priorities |
-| `player_analyzer.py`, `player_intelligence.py`, `historical_intelligence.py`, `projection_engine.py` | Player rates, form, history and projections |
-| `lineup_optimizer.py`, `roster_simulator.py`, `games_limits.py`, `transaction_guard.py` | Lineup assignment, games usage and roster simulation/protection |
-| `goalie_intelligence.py`, `goalie_optimizer.py`, `goalie_workload.py`, `goalie_championship.py`, `goalie_recovery.py` | Starter feed, daily combinations, workload, acquisition and recovery scenarios |
-| `trade_intelligence.py`, `trade_impact.py`, `sustainable_trade_impact.py`, `sustainable_valuation.py`, `sustainable_waivers.py`, `ir_intelligence.py` | Transaction and IR analysis |
-| `season_forecast.py`, `goalie_stress.py` | Conditional championship and sensitivity scenarios |
-| `refresh.py`, `refresh_safety.py`, `*_refresh.py`, `api_*.py` | Protected orchestration, cache validation, API monitoring and budgets |
-| `gm_action_center.py`, `gm_action_loader.py`, `gm_action_safety.py`, `gm_action_dashboard.py` | Consolidated actions, validation and report export |
-| `gm_runner.py`, `gm_pregame*.py`, `goalie_refresh_policy.py`, `goalie_refresh_history.py`, `gm_pushbullet.py` | Headless reports, schedule-aware refresh and optional notifications |
+| `config.py`, `collectors/yahoo/auth.py`, `collectors/yahoo/yahoo_client.py`, `collectors/yahoo/yahoo_parser.py` | Configuration, OAuth, read-only API and normalization |
+| `collectors/yahoo/fetch_league.py`, `collectors/yahoo/complete_collection.py`, `collectors/yahoo/fetch_season_stats.py`, `infrastructure/collection_validator.py` | League/player collection and ownership validation |
+| `analysis/championship/league_analyzer.py`, `analysis/championship/daily_standings.py`, `analysis/championship/category_strategy.py` | Roto scoring, daily scoreboard and category priorities |
+| `analysis/skaters/player_analyzer.py`, `collectors/nhl/player_intelligence.py`, `collectors/nhl/historical_intelligence.py`, `analysis/skaters/projection_engine.py` | Player rates, form, history and projections |
+| `analysis/skaters/lineup_optimizer.py`, `analysis/skaters/roster_simulator.py`, `analysis/championship/games_limits.py`, `analysis/trades/transaction_guard.py` | Lineup assignment, games usage and roster simulation/protection |
+| `collectors/nhl/goalie_intelligence.py`, `analysis/goalies/goalie_optimizer.py`, `analysis/goalies/goalie_workload.py`, `analysis/goalies/goalie_championship.py`, `analysis/goalies/goalie_recovery.py` | Starter feed, daily combinations, workload, acquisition and recovery scenarios |
+| `analysis/trades/trade_intelligence.py`, `analysis/trades/trade_impact.py`, `analysis/trades/sustainable_trade_impact.py`, `analysis/trades/sustainable_valuation.py`, `analysis/waivers/sustainable_waivers.py`, `analysis/injuries/ir_intelligence.py` | Transaction and IR analysis |
+| `analysis/championship/season_forecast.py`, `analysis/goalies/goalie_stress.py` | Conditional championship and sensitivity scenarios |
+| `infrastructure/refresh.py`, `infrastructure/refresh_safety.py`, `*_refresh.py`, `api_*.py` | Protected orchestration, cache validation, API monitoring and budgets |
+| `reporting/gm_action_center.py`, `reporting/gm_action_loader.py`, `reporting/gm_action_safety.py`, `dashboard/gm_action_dashboard.py` | Consolidated actions, validation and report export |
+| `gm_runner.py`, `gm_pregame*.py`, `automation/goalie_refresh_policy.py`, `automation/goalie_refresh_history.py`, `gm_pushbullet.py` | Headless reports, schedule-aware refresh and optional notifications |
 | `app.py` | Canonical Streamlit entry point |
-| `run_offline_tests.py`, `test_*.py` | Offline regression suite |
+| `run_offline_tests.py`, `tests/test_*.py` | Offline regression suite |
 
 Run tests after code changes:
 
@@ -496,3 +496,7 @@ The protection override above is for the offline test harness only, not live col
 - Operational status as of December 3, 2026: morning refresh, manual Quick Refresh, daily standings separation, report export and Pushbullet test delivery verified on the reference installation. Live scheduled pre-game refresh, automatic recommendation delivery, stale-tracker fallback under live stale conditions and protected weekly synchronization still need end-to-end confirmation.
 
 Keep development focused on better hockey decisions and easier daily operation. No enterprise deployment stack, separate database service, dedicated mobile app or automated Yahoo transaction execution is required.
+
+## Source layout
+
+The root keeps `app.py`, `config.py`, `run_offline_tests.py` and compatibility launchers for the existing scheduled jobs and Pushbullet test. Implementation modules live in `analysis/`, `collectors/`, `dashboard/`, `automation/`, `notifications/`, `reporting/`, `infrastructure/`, `scripts/` and `tests/`. Run module commands from the repository root using `python -m package.module`. Data, runtime files, credentials and certificates stay at their original root-relative paths.

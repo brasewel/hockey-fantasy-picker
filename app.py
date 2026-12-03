@@ -9,10 +9,10 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from refresh import refresh_data, refresh_enhanced
-from goalie_optimizer import optimize_goalies
-from lineup_optimizer import analyze_lineup
-from goalie_intelligence import enrich_goalies
+from infrastructure.refresh import refresh_data, refresh_enhanced
+from analysis.goalies.goalie_optimizer import optimize_goalies
+from analysis.skaters.lineup_optimizer import analyze_lineup
+from collectors.nhl.goalie_intelligence import enrich_goalies
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -63,7 +63,7 @@ today = datetime.now(ZoneInfo("America/Toronto")).date()
 gm_date = st.sidebar.date_input("Recommendation date", value=today,
     min_value=today, max_value=today + timedelta(days=7), key="gm_date")
 
-from refresh import refresh_mode, load_daily_snapshot, save_daily_snapshot
+from infrastructure.refresh import refresh_mode, load_daily_snapshot, save_daily_snapshot
 
 mode = None
 if st.sidebar.button("Quick Refresh & Analyze", type="primary", width="stretch"):
@@ -175,7 +175,7 @@ col1, col2, col3, col4 = st.columns(4)
 
 # Keep weekly analytical inputs unchanged; display daily scoreboard separately.
 try:
-    from daily_standings import summary, FILENAME
+    from analysis.championship.daily_standings import summary, FILENAME
     daily_board = load_json(FILENAME)
     board = summary(daily_board)
     if datetime.fromisoformat(board["generated_at"]).timestamp() < analysis_path.stat().st_mtime:
@@ -391,7 +391,7 @@ with tabs[4]:
 
 # GOALIE ANALYSIS
 with tabs[5]:
-    from goalie_dashboard import render_goalie_dashboard
+    from dashboard.goalie_dashboard import render_goalie_dashboard
 
     render_goalie_dashboard(str(gm_date))
 
@@ -784,7 +784,7 @@ with tabs[7]:
 
 # CONSOLIDATED READ-ONLY GM REPORT
 with tabs[0]:
-    from gm_action_dashboard import render_gm_action_dashboard
+    from dashboard.gm_action_dashboard import render_gm_action_dashboard
 
     render_gm_action_dashboard(str(gm_date))
 
@@ -876,7 +876,7 @@ with tabs[0]:
         strategy = None
         st.info("HOLD pending review — no automatic add/drop instructions.")
         try:
-            from refresh import load_enhanced
+            from infrastructure.refresh import load_enhanced
             enhanced, strategy = load_enhanced(str(gm_date))
             if gm and (live_names != current_names or {p["name"] for p in gm["goalies"]} != {p["name"] for p in my_goalies}):
                 raise ValueError("Live roster differs from stored analysis.")
@@ -916,7 +916,7 @@ with tabs[0]:
         forecast = acquisition = None
         if enhanced is not None:
             try:
-                from refresh import load_enhanced, read
+                from infrastructure.refresh import load_enhanced, read
                 load_enhanced(str(gm_date))
                 forecast = read("season_forecast.json")
                 acquisition = read("goalie_acquisition.json")
@@ -947,7 +947,7 @@ with tabs[0]:
 
         if enhanced is not None and gm:
             try:
-                from roster_opportunities import (
+                from analysis.skaters.roster_opportunities import (
                     build_roster_opportunities,
                 )
 
@@ -1078,20 +1078,20 @@ with tabs[0]:
 
 # SUSTAINABLE TRADE INTELLIGENCE
 with tabs[8]:
-    from trade_dashboard import render_trade_dashboard
+    from dashboard.trade_dashboard import render_trade_dashboard
 
     render_trade_dashboard()
 
 
 # SUSTAINABLE ROSTER INTELLIGENCE
 with tabs[9]:
-    from waiver_dashboard import render_waiver_dashboard
+    from dashboard.waiver_dashboard import render_waiver_dashboard
 
     render_waiver_dashboard()
 
 
 # IR STASH INTELLIGENCE
 with tabs[10]:
-    from ir_dashboard import render_ir_dashboard
+    from dashboard.ir_dashboard import render_ir_dashboard
 
     render_ir_dashboard(str(gm_date))
