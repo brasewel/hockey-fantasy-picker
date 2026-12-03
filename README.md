@@ -1,220 +1,498 @@
 # Fantasy Hockey GM
 
-A local, read-only fantasy hockey decision-support application for Yahoo rotisserie leagues. It combines league standings, roster and waiver data, NHL schedules, player performance and starting-goalie intelligence to help a human manager make better decisions.
+A personal, local-first decision-support application for Yahoo Fantasy Hockey rotisserie leagues. It combines Yahoo league and player statistics, NHL schedules and recent performance, starting-goalie intelligence and category-aware simulations to help you manage your team throughout the season.
 
-**The application never submits lineup changes, waiver claims, adds or drops.** Review recommendations, optionally discuss the exported report with ChatGPT, and manually apply approved changes in Yahoo Fantasy.
+**Read-only by design:** the application recommends actions; you make all lineup changes, trades, waiver claims, adds, drops and IR moves yourself in Yahoo. No ChatGPT subscription or AI API is required to run the analytical engines. ChatGPT review and Pushbullet phone notifications are optional.
 
-## Current milestone
+## Contents
 
-As of November 30, 2026 (2026–27 season), the Streamlit dashboard, Yahoo refresh pipeline, daily lineup screening, seven-day advance planning, goalie feed, manual games tracker and GM report have been exercised locally. The standalone category-aware decision engine and recent-form collector have also run successfully, but are not yet integrated into the dashboard or refresh pipeline. Recent goalie parsing and future-schedule filtering require fixes before the next release.
+- [What it does](#what-it-does)
+- [Compatibility and league configuration](#compatibility-and-league-configuration)
+- [Install and authenticate](#install-and-authenticate)
+- [First-time data setup](#first-time-data-setup)
+- [Daily and weekly use](#daily-and-weekly-use)
+- [Dashboard guide](#dashboard-guide)
+- [Automatic refreshes on macOS](#automatic-refreshes-on-macos)
+- [Pushbullet phone notifications](#pushbullet-phone-notifications)
+- [How the analysis works](#how-the-analysis-works)
+- [Data freshness and API protection](#data-freshness-and-api-protection)
+- [Troubleshooting](#troubleshooting)
+- [Development and project structure](#development-and-project-structure)
+- [Security and limitations](#security-and-limitations)
 
-## Quick start (existing installation)
+## What it does
 
-```bash
-cd ~/Projects/fantasy-hockey-gm
-source .venv/bin/activate
-python -m streamlit run app.py --server.address 127.0.0.1
-```
+| Feature | Purpose |
+| --- | --- |
+| Daily league scoreboard | Current roto points, rank and category gaps, collected separately from the season forecast |
+| Skater lineup optimizer | Match scheduled games to eligible slots, preserve locked players and suggest start/bench swaps |
+| Goalie intelligence | Distinguish confirmed and expected starters, estimate matchup performance and compare eligible goalie combinations |
+| Player intelligence | Season rates, recent form, historical valuation and upcoming schedule |
+| Roster simulation | Compare usable games and potential production over seven- and 14-day windows |
+| Trade intelligence | Evaluate league-wide opportunities, partner benefit, historical valuations and adverse scenarios |
+| Sustainable waivers | Screen replacements without sacrificing valuable long-term players for short-term schedule gains |
+| IR intelligence | Identify injured-player research candidates, check capacity and plan eventual activation |
+| Championship forecasting | Compare season pace, games utilization and goalie workload scenarios |
+| GM Action Center | Consolidated recommendations, evidence health and downloadable Markdown review |
+| Automation | Morning refresh and schedule-aware pre-game checks using macOS launchd |
+| Pushbullet | Optional personal phone notifications after headless refreshes; repeated content suppressed |
 
-Open http://127.0.0.1:8501. Use the sidebar **Refresh Yahoo Data** button when league data or roster ownership needs updating. In **GM Recommendations**, select the lineup date, generate recommendations and download the review report. Review it before acting in Yahoo. Stop the server with Ctrl+C.
+## Compatibility and league configuration
 
-## Installation and configuration
+This is a personal project, not a hosted multi-user service. The reference installation is macOS, Python 3.15, Yahoo NHL rotisserie, 2026–27. Other Python versions and operating systems have not been verified. The analytical code is not fully league-agnostic yet. Changing `.env` alone is **not sufficient** for every league.
 
-Requirements: Python, Git, internet access, a Yahoo Fantasy account and approved Yahoo Fantasy Sports API read access. The current installation has been exercised on macOS with Python 3.15. Other versions/platforms have not been verified. The application uses Streamlit, pandas, requests, the MCP Python SDK and the existing Yahoo OAuth dependencies.
+Before collecting data, compare your Yahoo league settings with these assumptions:
+
+| Setting | Reference league | Where to review |
+| --- | --- | --- |
+| League/team identity | Your own Yahoo keys | `.env`, `config.py`; legacy `decision_engine.py` contains a fixed team key |
+| Number of teams | 10 | `fetch_league.py`, `league_analyzer.py`, `collection_validator.py`, `daily_standings.py`; other scoring and display assumptions |
+| Starting skaters | 2 C, 2 LW, 2 RW, 4 D | `lineup_optimizer.py`, `roster_simulator.py`, `trade_intelligence.py`, `app.py` |
+| Goalies | 2 starting slots | `goalie_optimizer.py`, goalie workload and championship modules |
+| Bench / IR | 4 bench, 2 IR in reference league | Yahoo settings; `roster_opportunities.py` reads capacity; review related tests |
+| Season games caps | C/LW/RW/G: 168 each; D: 336 | `games_limits.py`, dashboard tracker and related simulations |
+| Season | 2026–27, forecast end April 10, 2027 | `fetch_season_stats.py`, `games_limits.py`, season-dependent collectors |
+| Scoring | G, A, +/-, PPP, SOG, BLK, W, GAA, SV%, SHO | `league_analyzer.py`, category strategy, player and transaction models |
+| Protected core | Original manager's explicit player IDs | `transaction_guard.py` (`protected_players`); replace with your own core before using drop advice |
+| Time zone | America/Toronto (Eastern) | Date handling throughout the project; launchd calendar uses Mac local time |
+| Display name | Original team name in some headings | `app.py` and legacy dashboard/collector headings; `FANTASY_TEAM_NAME` in `.env` |
+
+For a different scoring format, roster layout, season or league size, update all affected assumptions and tests together. Head-to-head, points leagues, utility slots and other custom formats are not certified. Search for fixed team/player keys, team counts, dates and capacities rather than assuming the table is exhaustive. Use a separate checkout and private data directory for each league; do not mix caches across teams or seasons.
+
+## Install and authenticate
+
+### 1. Install dependencies
+
+You need Git, Python, internet access, a Yahoo Fantasy account and approved Yahoo Fantasy Sports API read access. OpenSSL is needed for the local HTTPS OAuth callback.
 
 ```bash
 git clone https://github.com/brasewel/hockey-fantasy-picker.git
 cd hockey-fantasy-picker
-# If the working code is on a non-default branch, check out that existing branch.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Keep the requirements file synchronized with the working environment, including `mcp`. If the manifest is missing or incomplete, recover the dependency versions from the known-working virtual environment rather than guessing OAuth package versions.
+Use the checked-in dependency manifest. If a pinned package is unavailable for your Python/platform, resolve that compatibility issue before proceeding; do not blindly replace the MCP or OAuth dependencies. A clean installation on another machine has not yet been validated end to end.
 
-### Yahoo setup
+### 2. Register a Yahoo application
 
-1. Register an application and request read access at https://sports.yahoo.com/developer/access/.
-2. Configure the client ID, client secret, redirect URI and league/team settings using the variable names expected by `config.py` and `auth.py`. The existing installation uses `https://localhost:8080/callback`; the registered redirect must match the local OAuth configuration exactly.
-3. Keep credentials in a local `.env` file, never in source control. On macOS/Linux, use `chmod 600 .env`.
-4. Run the existing authentication flow and complete Yahoo consent in the browser. Keep the resulting token files private. Check the current `auth.py` for the exact authorization entry point.
-5. Validate configuration and discover leagues:
+Request Fantasy Sports API read access through [Yahoo's developer access page](https://sports.yahoo.com/developer/access/). Register a redirect URI matching the local callback exactly (the reference setup uses `https://localhost:8080/callback`). Obtain your own client ID and client secret. Do not use another manager's credentials or request write access for this application.
 
 ```bash
+cp .env.example .env
+chmod 600 .env
+nano .env
+```
+
+Set the following values (placeholders are not valid credentials):
+
+```dotenv
+YAHOO_CLIENT_ID=your_client_id_here
+YAHOO_CLIENT_SECRET=your_client_secret_here
+YAHOO_REDIRECT_URI=https://localhost:8080/callback
+YAHOO_LEAGUE_KEY=your_league_key_here
+YAHOO_TEAM_KEY=your_team_key_here
+FANTASY_TEAM_NAME="Your fantasy team"
+# Optional; leave unset until you configure notifications:
+# PUSHBULLET_ACCESS_TOKEN=your_token_here
+# PUSHBULLET_DEVICE_IDEN=your_device_id_here
+```
+
+You can fill in the league and team keys after discovery below. `config.py` loads `.env` from the project directory.
+
+### 3. Prepare the local HTTPS callback and authorize
+
+`auth.py` expects `certs/cert.pem` and `certs/key.pem`. If you do not already have suitable local certificates, create a localhost-only self-signed pair:
+
+```bash
+mkdir -p certs
+chmod 700 certs
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout certs/key.pem -out certs/cert.pem \
+  -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+chmod 600 certs/key.pem certs/cert.pem
 python config.py
-python yahoo_client.py
+FANTASY_GM_API_PROTECTION=1 python auth.py
 ```
 
-Select the correct league and team in the configuration. This project currently contains league-specific assumptions (team key, category IDs, positional capacities, season and timezone); it is not yet a plug-and-play multi-league application. Update these consistently when changing leagues or seasons.
+Complete Yahoo consent in the browser. The callback is local HTTPS on port 8080 (or the registered port). A self-signed certificate may require local trust configuration; verify it belongs to your own localhost server and follow your device's security policy. Do not disable TLS verification globally. Once the success page appears, stop the authorization server with Ctrl+C. Tokens are stored locally in `tokens.json`; the client refreshes expiring access tokens as needed.
 
-### First data collection
-
-Run the existing refresh pipeline via the dashboard if analysis data already exists. For a fresh installation, the individual stages can also be run in order:
+### 4. Discover your league and team keys
 
 ```bash
-python fetch_league.py
-python complete_collection.py
-python fetch_season_stats.py
-python league_analyzer.py
-python player_analyzer.py
-python transaction_simulator.py
-python validate_data.py
+FANTASY_GM_API_PROTECTION=1 python yahoo_client.py
 ```
 
-The refresh wrapper coordinates these stages. Prefer the wrapper's normal refresh behavior over manually reusing cached season statistics. Verify collection timestamps, ownership and missing-record counts before relying on the results.
+This lists your NHL leagues and saves `data/my_leagues.json`. Choose the correct season and league. Yahoo keys look like `<game_id>.l.<league_id>` and `<game_id>.l.<league_id>.t.<team_id>`; use the actual keys from your account, not these placeholders. The numeric game ID changes by season.
 
-## Daily workflow
+If the team key is not apparent in the saved response, enter the league key in `.env` and list teams using the existing read-only client:
 
-1. Refresh Yahoo data after roster transactions or when standings/player statistics are stale.
-2. Open GM Recommendations and select today or a future date within the supported seven-day planning window.
-3. Generate the report. Review exact start/bench instructions, goalie confirmation, injuries, category gaps and roster candidates.
-4. Update the Maximum Games Tracker from Yahoo's My Team page when needed. Enter actual played and projected values, then save.
-5. Download the GM review report and share it with ChatGPT if a second opinion is desired.
-6. Manually apply only approved changes in Yahoo. Reanalyze the lineup afterward; refresh the full data pipeline after an add/drop.
-7. Recheck goalie confirmations and injury news before the relevant games lock. A scheduled game is not proof that a goalie will start.
+```bash
+FANTASY_GM_API_PROTECTION=1 python - <<'PY'
+from config import LEAGUE_KEY
+from yahoo_client import YahooFantasyClient
+from yahoo_parser import parse_teams
+for team in parse_teams(YahooFantasyClient().get_teams(LEAGUE_KEY)):
+    print(team['team_key'], team['name'])
+PY
+```
+
+Set `YAHOO_TEAM_KEY` to your own team, not a competitor. Review the compatibility table before proceeding.
+
+## First-time data setup
+
+A fresh checkout has no private league data. The dashboard needs initial analysis files before its tabs (including the games tracker) can render. Seed the tracker first using actual Yahoo **My Team → Maximum Games** values. The following interactive bootstrap writes only a local JSON file and uses today's Eastern date. Enter the date of the actual Yahoo snapshot, not an invented date.
+
+```bash
+mkdir -p data
+chmod 700 data
+python - <<'PY'
+import json
+from datetime import datetime, date
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from games_limits import SEASON_LIMITS
+p = Path('data/games_usage.json')
+if p.exists():
+    raise SystemExit('Tracker already exists; update it in the dashboard instead.')
+today = datetime.now(ZoneInfo('America/Toronto')).date()
+snapshot = date.fromisoformat(input(f'Yahoo snapshot date [{today}]: ') or str(today))
+if not 0 <= (today - snapshot).days <= 1:
+    raise SystemExit('Use a current Yahoo snapshot.')
+positions = {}
+for pos, cap in SEASON_LIMITS.items():
+    played = int(input(f'{pos} played (cap {cap}): '))
+    projected = int(input(f'{pos} projected: '))
+    if played < 0 or projected < played:
+        raise SystemExit('Invalid totals; check Yahoo.')
+    positions[pos] = {'played': played, 'projected': projected}
+p.write_text(json.dumps({'date': str(snapshot), 'positions': positions}, indent=2))
+p.chmod(0o600)
+PY
+```
+
+Start the protected full collection from the project directory:
+
+```bash
+FANTASY_GM_API_PROTECTION=1 python - <<'PY'
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from refresh import refresh_mode
+refresh_mode('full', datetime.now(ZoneInfo('America/Toronto')).date().isoformat())
+PY
+```
+
+This collects league settings, rosters, available players, season stats, recent form and schedules, builds the enhanced analyses and generates today's lineup snapshot. It may take several minutes and consume a substantial portion of your daily API budget. If it fails, stop and inspect the error. The full forecast requires the tracker totals to match Yahoo's collected skater/goalie games totals. Do not guess values to satisfy validation.
+
+### Historical valuation (optional initial enrichment)
+
+The full pipeline does not automatically collect all historical player records. Trade, sustainable waiver and IR analyses may be unavailable until a historical cache exists. After a successful initial collection and ownership validation, build the trade shortlist and collect a small batch of historical targets:
+
+```bash
+python collection_validator.py
+python trade_intelligence.py
+FANTASY_GM_API_PROTECTION=1 python historical_intelligence.py --collect --max-players 5
+```
+
+Then use **Analyze Cached Data** in the dashboard to rebuild dependent analyses. Historical coverage is incremental, not a complete league-wide history. Check API budgets before additional batches. Once watchlist/IR analysis exists, optional targeted commands are `historical_intelligence.py --collect-waivers --max-players 5` and `historical_intelligence.py --collect-ir --max-players 5`, both with protection enabled. Missing history must remain an uncertainty, not be treated as zero production.
+
+### Open the dashboard
+
+```bash
+FANTASY_GM_API_PROTECTION=1 python -m streamlit run app.py \
+  --server.address 127.0.0.1 --server.port 8501
+```
+
+Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Use `app.py`, not the legacy `app_games_tracker.py`. Stop Streamlit with Ctrl+C. Background scheduled jobs do not require Streamlit to be running.
+
+## Daily and weekly use
+
+### Daily (normally 2–5 minutes of manager time)
+
+1. Allow the scheduled morning refresh to run, or use **Quick Refresh & Analyze** once if automation is not installed.
+2. Open/reload the dashboard, select today's recommendation date, and check **GM Action Center → Today's Actions** and **Data Health**.
+3. Apply appropriate start/bench swaps in Yahoo before the earliest affected game locks. Verify eligibility, injuries and remaining games first.
+4. Recheck goalies before games; a scheduled NHL game is not proof that your goalie starts. If automation is enabled, wait for an eligible refresh or use a manual refresh if necessary.
+5. Optionally download **GM Action Center → Review with ChatGPT → Download consolidated review** and share the Markdown report with an assistant for a second opinion. You can also manage routine actions directly from Pushbullet and Yahoo on your phone.
+
+### Weekly (e.g. Monday)
+
+- Obtain current Maximum Games values from Yahoo and save them under **Daily Lineup → Maximum Games Tracker**.
+- Check API budget and run **Full Data Refresh** once. This is the expensive collection, not a daily task.
+- Verify the new analytical snapshot, category gaps, trade/waiver/IR candidates, workload and championship forecasts. Update historical coverage selectively if needed.
+- If Yahoo standings and positional games totals disagree, resolve the discrepancy using actual Yahoo data before rebuilding. Weekly full-refresh synchronization is still an operational acceptance item; do not assume it always succeeds unattended.
+
+### Refresh buttons
+
+| Button | What it does | When to use |
+| --- | --- | --- |
+| Quick Refresh & Analyze | Live daily roster, schedule, goalie feed; daily scoreboard collected once per Eastern day; reuse/rebuild analytical caches when eligible | Morning fallback, after lineup changes, or before games if needed |
+| Full Data Refresh | Comprehensive league/player collection plus enhanced analysis and daily snapshot | Weekly or after meaningful ownership changes, within budget |
+| Analyze Cached Data | Rebuild or reuse analyses from saved inputs; does not make the daily snapshot newer | After tracker or local analytical input updates |
+
+Do not click all three every day. A browser rerun/reload reads saved data; it is not a network refresh. Dashboard Quick Refresh is not the same as the headless runner for notification delivery. After a roster acquisition or trade, refresh ownership before trusting recommendations; a quick roster read alone does not refresh the entire waiver database.
 
 ## Dashboard guide
 
-| Tab | Purpose |
+| Main tab | Purpose |
 | --- | --- |
-| GM Recommendations | Consolidated daily instructions, roster candidates and review export |
-| Overview | Standings and category opportunities |
-| My Roster | Current roster and player statistics |
-| Waiver Scanner | Ranked available players |
-| Transactions | Hypothetical add/drop comparisons |
-| Goalies | Season goalie statistics and available alternatives |
-| Weekly Report | On-demand strategy/report view (not scheduled delivery) |
-| Daily Lineup | Date-specific lineup screening, goalie feed, injury flags and games tracker |
+| GM Action Center | Prioritized actions, roster/trade strategy, championship outlook, data health and consolidated export |
+| Overview | League/category overview; distinguish daily and cached figures |
+| My Roster | Player production and roster evaluation |
+| Waiver Scanner | Available-player screening |
+| Transactions | Hypothetical replacement comparisons |
+| Goalies | Goalie statistics and alternatives |
+| Weekly Report | On-demand strategy review, not a scheduled weekly notification |
+| Daily Lineup | Date-specific assignments, goalie evidence and Maximum Games Tracker |
+| Trade Intelligence | Trade candidates and modeled effects |
+| Sustainable Roster | Long-term waiver and roster protection analysis |
+| IR Intelligence | Injured-player opportunities and activation planning |
 
-## Architecture and source files
+The date selector supports today through seven days ahead for planning. Future-date recommendations are provisional; headless live Quick Refresh is restricted to today. Check the selected date before applying anything in Yahoo.
 
-```mermaid
-flowchart TD
-  Y[Yahoo Fantasy read API] --> C[Collection and normalization]
-  C --> D[Local JSON data]
-  D --> A[League and player analysis]
-  A --> T[Transaction simulator]
-  N[NHL schedule] --> L[Daily lineup optimizer]
-  Y --> L
-  G[Starting-goalie MCP feed] --> U[Streamlit GM dashboard]
-  L --> U
-  T --> U
-  A --> U
-  U --> R[Exported GM review report]
-  R --> E[Standalone category-aware decision engine]
-  N2[NHL game logs and schedules] --> P[Standalone player intelligence collector]
-  R --> H[Human review]
-  H --> M[Manual changes in Yahoo]
-```
+## Automatic refreshes on macOS
 
-| File | Responsibility |
-| --- | --- |
-| `config.py` | Local application configuration |
-| `auth.py` | Yahoo OAuth authentication/token handling |
-| `yahoo_client.py` | Read-only Yahoo API client and league discovery |
-| `yahoo_parser.py` | Normalize nested Yahoo response structures |
-| `fetch_league.py` | Collect settings, standings, roster and paginated available players |
-| `complete_collection.py` | Complete league-wide roster collection |
-| `fetch_season_stats.py` | Collect and normalize player season statistics |
-| `league_analyzer.py` | Calculate standings and category gaps |
-| `player_analyzer.py` | Screen rostered and available players |
-| `transaction_simulator.py` | Compare eligible skater replacements |
-| `refresh.py` | Coordinate collection and analysis stages |
-| `lineup_optimizer.py` | Date-specific roster and schedule matching; skater assignment |
-| `goalie_intelligence.py` | Starting probabilities, external confirmations and matchup projections |
-| `decision_engine.py` | Standalone static roto-impact, goalie ratio and IR opportunity analysis |
-| `player_intelligence.py` | Standalone recent-form and upcoming-schedule collector |
-| `app.py` | Canonical Streamlit application |
-| `test_parser.py`, `test_season_stats.py`, `validate_data.py`, `inspect_data.py` | Diagnostics and validation utilities |
+The Python runners are included; launchd job definitions are local configuration, not installed automatically by cloning the repository. Start with manual operation and enable automation after the first data setup succeeds. Keep the Mac powered on, logged in, connected and awake when timely updates matter. A sleeping Mac may miss or defer jobs; a powered-off Mac cannot run them. Screen locking is fine. Calendar schedules use the Mac's local timezone; set it to Eastern if you want 8 AM ET.
 
-Historical dashboard replacement files and `.bak` copies are not separate applications; use `app.py` as the canonical entry point.
-
-## Data and analytical methodology
-
-Yahoo supplies league settings, ownership, standings and season statistics. NHL public endpoints supply schedules and game logs. NHL Fantasy Data (`https://nhlfantasydata.com/mcp`) supplies projected and externally confirmed goalie starters. External data may be delayed, incomplete or unavailable; a provider confirmation is not an independent guarantee.
-
-Local `data/` contains raw and normalized JSON, including `league_settings.json`, `standings.json`, `teams.json`, `my_roster.json`, `team_stats.json`, `available_page_*.json`, `available_player_index.json`, `player_database.json`, `league_analysis.json`, `player_analysis.json`, `transaction_analysis.json`, `games_usage.json` and `player_intelligence.json`. GM review exports contain a readable summary followed by JSON. These are local runtime artifacts, not source files.
-
-### Rotisserie scoring
-
-The current league uses ten scored categories: goals, assists, plus/minus, powerplay points, shots, blocks, wins, GAA, save percentage and shutouts. Higher is better except GAA. Tied teams share the average rank points. Goals against, saves and shots against are supporting totals, not separate scored categories in this league.
-
-League analysis measures gaps to neighboring teams. Games-adjusted efficiency divides counting totals by the corresponding skater or goalie appearances; it does not guarantee future results or account for positional mix. The player model uses historical production rates and a preliminary category-weighted score. The transaction simulator compares equal 20-game scenarios and checks positional coverage. These are screening tools, not forecasts of actual starts or future league points.
-
-### Category-aware scenarios (standalone)
-
-The decision engine recalculates roto points after applying a hypothetical statistical change to the user's team, holding competitor totals constant. It also evaluates a conservative scenario that halves positive statistical changes while retaining negative changes. This is a heuristic sensitivity test, not a calibrated confidence interval. It ranks review candidates by potential gap reduction and keeps the final roster decision pending review.
-
-### Lineup and goalie intelligence
-
-The skater optimizer matches NHL schedules and eligible Yahoo slots, prefers useful active appearances, preserves locked assignments and avoids unnecessary off-day bench moves. Injury flags are conservative and absence of a flag is not proof of health. The goalie feed labels confirmed, expected, unconfirmed or stale data; expected starts currently use a 75% threshold and feed freshness a six-hour threshold. These thresholds are configurable assumptions.
-
-The standalone goalie scenario calculates combined save percentage from saves and shots, and estimates GAA using historical minutes inferred from rounded GAA and a projected 60-minute appearance. It compares win and no-win outcomes. Joint goalie-slot optimization and games-cap enforcement are not yet implemented.
-
-### Games management and recent form
-
-The current league has two C, two LW, two RW, four D, two G, four bench and two IR slots. Historical Yahoo screenshots establish season limits of 168 games each for C/LW/RW/G and 336 for D. The tracker stores manually entered played/projected totals in `data/games_usage.json`; it is advisory, not an automatic cap enforcement system.
-
-The recent-form collector retrieves 7/14/30-day game logs and a 14-day schedule for the roster and a shortlist (40 healthy skaters, 25 healthy goalies and up to 10 injured candidates). The broader waiver pool is screened by the existing season model. Missing recent blocks remain null; the intended fallback is season block rates. Recent goalie logs currently need saves derived from shots minus goals against. The schedule currently includes the collection date even when games are completed; this is a known bug. Recent form is not yet used in final dashboard rankings.
-
-## Running individual analyses
+### Headless commands
 
 ```bash
-# Starting-goalie feed (replace date with a supported date)
-python goalie_intelligence.py 2026-12-01
+# Generate a report from saved evidence (no live collection)
+python gm_runner.py --mode report
 
-# Recent form and schedule collection (may take several minutes)
-python player_intelligence.py
+# Protected live refresh and report for today; may send Pushbullet
+python gm_runner.py --mode quick
 
-# Export a GM report from the dashboard and save it under data/ first
-python decision_engine.py data/gm-review-2026-12-01.txt
+# Offline pre-game inspection; no live refresh
+python gm_pregame.py
 
-# Syntax and data checks
-python -m py_compile app.py lineup_optimizer.py goalie_intelligence.py decision_engine.py player_intelligence.py
-python validate_data.py
+# Execute a protected refresh only if policy says it is due
+python gm_pregame.py --execute
 ```
 
-The standalone tools do not change the Yahoo roster. Their output is not automatically reflected in the dashboard at this milestone.
+Reports are written under `runtime/reports/YYYY-MM-DD/`, with a `latest.json` pointer to the newest text and JSON report. Do not use `gm_runner.py --mode full` (unsupported). Do not run `python refresh.py --help`: the legacy entry point does not implement help and can start a full collection.
 
-## Interpreting recommendations
+### Install the two local jobs
 
-- **HOLD:** No change indicated by the available screening, or hold pending further review as explicitly stated.
-- **REVIEW:** Candidate needs additional validation; not an instruction to execute.
-- **START / BENCH:** Proposed lineup action for the selected date, subject to eligibility, availability and game limits.
-- **MONITOR / CHECK START:** Recheck uncertain or missing goalie/availability information.
-- **KEEP / NO GAME:** No useful change identified for that player.
+Run from the repository root with the virtual environment created. The following one-time setup generates plists using your actual project path. It refuses to overwrite existing job files; existing installations should inspect and retain their working definitions instead.
 
-Review report timestamps and underlying evidence. Do not treat a missing feed, incomplete collection or unconfirmed player as a verified negative result. An IR stash requires checking league rules, roster space and recovery outlook.
+```bash
+python - <<'PY'
+import plistlib
+from pathlib import Path
+root = Path.cwd().resolve()
+python = root / '.venv/bin/python'
+assert python.exists(), 'Create the virtual environment first'
+assert (root / 'gm_runner.py').exists(), 'Run from the repository root'
+logs = root / 'runtime/logs'
+logs.mkdir(parents=True, exist_ok=True)
+agents = Path.home() / 'Library/LaunchAgents'
+agents.mkdir(parents=True, exist_ok=True)
+base = 'com.fantasyhockey.gm.'
+jobs = {
+    'morning': (['gm_runner.py', '--mode', 'quick'],
+                {'StartCalendarInterval': {'Hour': 8, 'Minute': 0}}),
+    'pregame': (['gm_pregame.py'], {'StartInterval': 900}),
+}
+if any((agents / (base + name + '.plist')).exists() for name in jobs):
+    raise SystemExit('Existing job found; inspect it instead of overwriting.')
+for name, (args, schedule) in jobs.items():
+    label = base + name
+    job = dict(Label=label,
+        ProgramArguments=[str(python), '-u', str(root / args[0]), *args[1:]],
+        WorkingDirectory=str(root), RunAtLoad=False, KeepAlive=False,
+        ExitTimeOut=120, StandardInPath='/dev/null',
+        StandardOutPath=str(logs / (name + '.stdout.log')),
+        StandardErrorPath=str(logs / (name + '.stderr.log')),
+        EnvironmentVariables={'FANTASY_GM_API_PROTECTION': '1',
+            'FANTASY_GM_SUBPROCESS_TIMEOUT': '300', 'PYTHONUNBUFFERED': '1'},
+        **schedule)
+    path = agents / (label + '.plist')
+    with path.open('wb') as f:
+        plistlib.dump(job, f)
+    path.chmod(0o600)
+    print(path)
+PY
+
+for job in morning pregame; do
+  plist="$HOME/Library/LaunchAgents/com.fantasyhockey.gm.$job.plist"
+  plutil -lint "$plist" && launchctl bootstrap "gui/$(id -u)" "$plist"
+done
+```
+
+The morning job runs at 8 AM local time. The pre-game job initially runs in dry-run mode every 15 minutes. Confirm that today's goalie records have `nhl_game_id` and timezone-aware `game_start_utc`, and that `python gm_pregame.py` produces a sensible inspection. Then enable live execution once:
+
+```bash
+plist="$HOME/Library/LaunchAgents/com.fantasyhockey.gm.pregame.plist"
+cp "$plist" "$plist.backup"
+/usr/libexec/PlistBuddy -c 'Add :ProgramArguments:3 string --execute' "$plist"
+plutil -lint "$plist"
+launchctl bootout "gui/$(id -u)/com.fantasyhockey.gm.pregame"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+```
+
+If a command fails, stop and inspect; restore the backup if necessary before reloading. Do not add `--execute` twice. The pre-game policy uses actual game times, initial/final windows of 90/30 minutes, confirmation freshness and a maximum of four reserved attempts per day. It skips ineligible games and avoids duplicate attempts. A 15-minute inspection is not a 15-minute API polling loop. A 7 PM game generally becomes eligible within the 90-minute window, not at 3 PM. No guarantee of a confirmation before lock.
+
+### Check or stop automation
+
+```bash
+for job in morning pregame; do
+  launchctl print "gui/$(id -u)/com.fantasyhockey.gm.$job" \
+    | grep -E 'state =|runs =|last exit code|interval'
+done
+tail -n 40 runtime/logs/morning.stdout.log
+tail -n 40 runtime/logs/pregame.stdout.log
+```
+
+`state = not running` is normal between invocations. Inspect stderr logs for failures. To disable a job, use `launchctl bootout "gui/$(id -u)/com.fantasyhockey.gm.pregame"` (or `morning`); move its plist out of `~/Library/LaunchAgents` if you want it to stay disabled at future logins. Re-enable with `launchctl bootstrap` using the plist path. Do not force repeated runs to test a cooldown.
+
+## Pushbullet phone notifications
+
+Optional. Use your own personal Pushbullet account and phone app. No access to the ChatGPT workspace on your phone is needed. Only locally generated fantasy hockey recommendations are sent, not ChatGPT conversations.
+
+1. Obtain an access token from [Pushbullet Account Settings](https://www.pushbullet.com/#settings/account).
+2. Add `PUSHBULLET_ACCESS_TOKEN=...` to your local `.env`. Keep the token private. Optionally set `PUSHBULLET_DEVICE_IDEN` to the identifier of a specific device on your account; otherwise delivery is account-wide.
+3. Test once from the project directory:
+
+```bash
+python gm_pushbullet.py --test
+```
+
+You should receive a test note. This sends a real Pushbullet request but does not call Yahoo or NHL. The headless Quick Refresh runner sends a daily report after report generation; eligible pre-game executions use the same notification path. Identical consecutive message content is suppressed per date, with separate allowance for the morning report. A change in content can trigger a new note; this is not a guarantee of one alert per confirmed starter. Notification errors are best-effort and do not invalidate a saved GM report.
+
+Example (illustrative, not current advice):
+
+```text
+Fantasy Hockey GM - Daily report
+Rank 1 | 84.0 roto points
+Player A: BN -> C (before 07:00 PM ET)
+Player B: C -> BN (before 07:00 PM ET)
+Goalie A: PREFERRED START
+Goalie B: MONITOR
+Review only: potential trade candidate
+Verify starters, locks and games limits in Yahoo. No automatic transactions.
+```
+
+When evidence is unsafe, the notification asks for manual verification rather than presenting definitive lineup instructions. `MONITOR` and `PREFERRED START` do not establish a confirmed starter. Open Yahoo on your phone to act. Dedicated failure alerts, weekly push summaries, two-way commands and automatic Yahoo writes are not implemented. Remove the token to disable delivery. The reference installation has passed a real phone test; scheduled delivery of a full report remains to be observed.
+
+## How the analysis works
+
+- **Rotisserie:** ten categories; higher is better except GAA. Ties share average rank points. Category gaps measure opportunities and cushions relative to neighboring teams. Counting stats and goalie ratios are treated differently.
+- **Skaters:** season production, recent form, sample-aware projections and positional eligibility inform screening and schedule simulations. Daily assignment uses player scores and preserves locked positions; it is not a guarantee of the best single-game outcome.
+- **Goalies:** starting probabilities and external confirmations are separate. Category-aware combinations estimate wins, appearances and ratio effects using available projections and games limits. Workload models account for daily slots and mutually exclusive starters on the same NHL team. Missing projections remain unresolved; no assumption that every confirmed starter should be used.
+- **Trades and waivers:** compare historical valuation models, category impacts, usable games, partner benefit and adverse scenarios. Protected players and positional coverage help prevent damaging short-term moves. Ownership and injury status must be verified live before transactions.
+- **IR:** consider available IR capacity, acquisition eligibility and future active roster space. Direct-to-IR acquisition is not assumed to be allowed. Never drop a valuable player merely to create a stash.
+- **Season forecast:** conditional current-pace, improved-goalie and full-utilization scenarios plus stress tests. These are not calibrated probabilities of winning; competitors and production rates can change. Model downside estimates are not guarantees.
+
+### Interpret action labels
+
+| Label | Meaning |
+| --- | --- |
+| START / BENCH | Proposed assignment, subject to eligibility, locks and current games limits |
+| PREFERRED START | Best modeled option among evaluated goalies; check actual starter confirmation |
+| MONITOR / CHECK START | Missing or uncertain information; revisit before lock |
+| VERIFY NOW / BLOCKED | Evidence requires verification or is unavailable; do not act blindly |
+| TRADE REVIEW / ROSTER REVIEW / RESEARCH | Investigate a candidate, not authorization to transact |
+| HOLD / KEEP / NO GAME | No change indicated by the available evidence; HOLD is not proof no better option exists |
+
+## Data freshness and API protection
+
+Daily scoreboard (`data/daily_league_analysis.json`) is separate from the synchronized analytical baseline (`data/league_analysis.json`). Quick Refresh normally reuses a scoreboard already collected that Eastern day. A fresh rank can coexist with an older forecast; check both dates. The report exposes `daily_standings_fresh`, `forecast_basis`, snapshot quality and source health. Some legacy dashboard views still use cached analytical data.
+
+The Maximum Games tracker is manual. Enter actual played and projected totals for each position, with the actual snapshot date. The current loader considers snapshots older than one calendar day stale; the dashboard may warn even when the snapshot is from yesterday. Forecast validation also compares skater and goalie totals with standings. Update when necessary, especially after games or before a full rebuild. Stale evidence can restrict championship and goalie decisions even when daily lineup collection succeeds.
+
+Default protected daily request budgets (application safeguards, not provider-published quotas):
+
+| Provider | Logical reservations/day |
+| --- | ---: |
+| Yahoo Fantasy | 150 |
+| Yahoo OAuth | 10 |
+| NHL | 250 |
+| Goalie MCP | 12 |
+
+Pushbullet is a separate outbound service. Protected refreshes use locking, cooldowns (Quick: 5 minutes; Full: 60 minutes), backups and validation. Rate limiting can trigger provider cooldown/emergency protection. Never bypass protection to force a successful collection. Standalone collectors should be run with `FANTASY_GM_API_PROTECTION=1`; the dashboard and headless Quick Refresh enable it themselves. Full collections can approach the Yahoo budget, especially on a cold cache. Historical collection adds requests. Monitor actual consumption rather than assuming a fixed call count.
 
 ## Troubleshooting
 
-| Symptom | Action |
+| Symptom | What to do |
 | --- | --- |
-| OAuth failure | Check credentials, redirect URI, token validity and Yahoo access; never paste secrets into logs or chat |
-| Dashboard missing tabs | Verify the complete `app.py` was copied, run `python -m py_compile app.py`, restart Streamlit |
-| Missing analysis JSON | Run collection/analysis stages in order and inspect errors |
-| Old add/drop candidate | Refresh ownership after roster changes and regenerate the report |
-| MCP SDK import/stream errors | Use the known-working SDK version; current code uses `streamable_http_client` and the first two returned streams |
-| Goalie projections missing | Retain uncertainty; do not invent projections or treat expected starters as confirmed |
-| Recent goalie form incomplete | Known game-log schema mismatch; correction pending |
-| Missing recent blocks | NHL sample game logs omit this field; do not substitute zero |
-| Player matching failure | Inspect name/team mapping; Ryan Nugent-Hopkins is a known example |
+| Dashboard shows old rank | Check today's date and daily scoreboard timestamp; rerun the page; Quick Refresh once if no current scoreboard exists |
+| Forecast shows older rank | Expected if the forecast baseline is older; do not mistake it for live standings |
+| Games tracker stale or mismatched | Update from Yahoo, verify positional totals and synchronize the analytical baseline; do not edit counts to force a match |
+| Goalie feed partial or missing projections | Verify starters independently; do not invent matchup data or assume no game |
+| No morning report | Check Mac power/login/network, launchd job and stderr; inspect recovery and budget status |
+| No pre-game alert | Check policy window, eligibility, attempt limit, snapshot and confirmation freshness; unchanged content may be suppressed |
+| No Pushbullet note | Test token/device, inspect runner logs, check that the headless job ran; dashboard refresh alone does not send a note |
+| OAuth error | Check read access, credentials, exact redirect, localhost certificate and token validity |
+| Missing trade/waiver/IR evidence | Check collection validation and historical cache coverage; collect bounded historical targets if needed |
+| API cooldown or recovery block | Stop retrying; inspect status and resolve the underlying issue before running again |
+| New league fails validation | Review hard-coded league size, slots, season, scoring and protected-player assumptions |
 
-## Security and Git hygiene
+Read-only diagnostics (no external collection intended):
 
-Bind Streamlit to localhost. Do not commit `.env`, OAuth tokens, raw league data, reports, virtual environments, caches, logs or backup files. Check `git status`, `git diff --cached` and tracked files before pushing. Ignoring a file does not untrack it or erase history. If credentials were committed, revoke/rotate them and address repository history. Do not expose the dashboard publicly without appropriate authentication and security review.
+```bash
+python api_monitor.py
+python api_budget.py
+python api_emergency_guard.py
+python refresh_recovery_guard.py
+python goalie_refresh_history.py
+python games_limits.py
+python gm_pregame.py
+```
 
-## Roadmap
+Do not delete recovery markers, budget databases or caches merely to clear warnings. Preserve the existing data and investigate failed refreshes. Avoid publishing raw logs or reports containing personal league information.
 
-1. Fix recent goalie parsing, player matching and future schedule filtering.
-2. Blend season and recent form with sample-size-aware weighting and explicit missing-data handling.
-3. Simulate actual fantasy lineup opportunities for baseline and candidate rosters, enforcing positional caps and eligibility.
-4. Optimize goalie combinations using starting probabilities, workload, projected ratios and category needs.
-5. Produce category-aware final add/drop decisions, including IR opportunities and uncertainty; retain HOLD when improvement is not clear.
-6. Integrate the decision engine and recent-form collector into the existing dashboard and refresh pipeline.
-7. Add safe refresh validation and prevent incomplete data from replacing a good snapshot.
-8. Add local scheduled reports (proposed: 8 AM and 5 PM ET daily; Monday full league review) using macOS launchd, with delivery and failure handling to be configured. The Mac must be available; scheduled jobs are not implemented yet.
-9. Validate end-to-end with fixtures and live read-only data.
+## Development and project structure
 
-Yahoo write access, automated transactions and unattended roster modifications are deliberately out of scope.
+```mermaid
+flowchart TD
+  Y[Yahoo read API] --> C[Protected refresh]
+  N[NHL schedules and game logs] --> C
+  G[Goalie MCP feed] --> C
+  C --> D[Daily roster and scoreboard]
+  C --> W[Synchronized analytical baseline]
+  W --> A[Trade waiver IR and season models]
+  D --> R[GM report]
+  A --> R
+  R --> S[Streamlit dashboard]
+  R --> P[Optional Pushbullet via headless runner]
+  S --> H[Human manager]
+  P --> H
+  H --> M[Manual Yahoo changes]
+```
+
+| Modules | Responsibility |
+| --- | --- |
+| `config.py`, `auth.py`, `yahoo_client.py`, `yahoo_parser.py` | Configuration, OAuth, read-only API and normalization |
+| `fetch_league.py`, `complete_collection.py`, `fetch_season_stats.py`, `collection_validator.py` | League/player collection and ownership validation |
+| `league_analyzer.py`, `daily_standings.py`, `category_strategy.py` | Roto scoring, daily scoreboard and category priorities |
+| `player_analyzer.py`, `player_intelligence.py`, `historical_intelligence.py`, `projection_engine.py` | Player rates, form, history and projections |
+| `lineup_optimizer.py`, `roster_simulator.py`, `games_limits.py`, `transaction_guard.py` | Lineup assignment, games usage and roster simulation/protection |
+| `goalie_intelligence.py`, `goalie_optimizer.py`, `goalie_workload.py`, `goalie_championship.py`, `goalie_recovery.py` | Starter feed, daily combinations, workload, acquisition and recovery scenarios |
+| `trade_intelligence.py`, `trade_impact.py`, `sustainable_trade_impact.py`, `sustainable_valuation.py`, `sustainable_waivers.py`, `ir_intelligence.py` | Transaction and IR analysis |
+| `season_forecast.py`, `goalie_stress.py` | Conditional championship and sensitivity scenarios |
+| `refresh.py`, `refresh_safety.py`, `*_refresh.py`, `api_*.py` | Protected orchestration, cache validation, API monitoring and budgets |
+| `gm_action_center.py`, `gm_action_loader.py`, `gm_action_safety.py`, `gm_action_dashboard.py` | Consolidated actions, validation and report export |
+| `gm_runner.py`, `gm_pregame*.py`, `goalie_refresh_policy.py`, `goalie_refresh_history.py`, `gm_pushbullet.py` | Headless reports, schedule-aware refresh and optional notifications |
+| `app.py` | Canonical Streamlit entry point |
+| `run_offline_tests.py`, `test_*.py` | Offline regression suite |
+
+Run tests after code changes:
+
+```bash
+FANTASY_GM_API_PROTECTION=0 python run_offline_tests.py
+git diff --check
+```
+
+The protection override above is for the offline test harness only, not live collection. The reference installation reported **667 passing tests, zero failures/errors and zero blocked network attempts** after the Pushbullet integration (December 3, 2026). This is historical verification, not a promise that a new environment or changed league configuration will pass. Live provider accuracy and model predictive quality require separate review.
+
+## Security and limitations
+
+- Keep `.env`, `tokens.json`, `certs/`, `data/`, `runtime/`, logs and `.venv/` private and out of Git. The repository ignores these paths, but ignored files that were already tracked remain tracked. Rotate exposed credentials and address Git history if necessary.
+- Bind Streamlit to localhost; do not expose the dashboard publicly. Use only permitted devices and external services, particularly on employer-managed equipment. Never transfer enterprise chat data into personal notification channels.
+- Yahoo/NHL/MCP evidence can be incomplete or delayed. Manual approval and actual Yahoo game locks always take precedence. The project does not guarantee a championship.
+- The application is optimized for a single personal league. Portability, fresh installation, season rollover and custom league formats require verification.
+- Operational status as of December 3, 2026: morning refresh, manual Quick Refresh, daily standings separation, report export and Pushbullet test delivery verified on the reference installation. Live scheduled pre-game refresh, automatic recommendation delivery, stale-tracker fallback under live stale conditions and protected weekly synchronization still need end-to-end confirmation.
+
+Keep development focused on better hockey decisions and easier daily operation. No enterprise deployment stack, separate database service, dedicated mobile app or automated Yahoo transaction execution is required.
