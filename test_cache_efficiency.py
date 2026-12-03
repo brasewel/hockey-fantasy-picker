@@ -9,6 +9,9 @@ import refresh
 class CacheEfficiencyTests(unittest.TestCase):
 
     def setUp(self):
+        usage = patch("games_limits.load_games_usage", return_value={"stale": False})
+        usage.start()
+        self.addCleanup(usage.stop)
         self.date = "2026-12-01"
 
     def test_cached_reuses_valid_analysis(self):

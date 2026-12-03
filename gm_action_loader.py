@@ -43,6 +43,8 @@ SOURCE_ERRORS = (
 
 TRACKED_FILES = (
     "league_analysis.json",
+    "daily_league_analysis.json",
+    "games_usage.json",
     "all_team_rosters.json",
     "my_roster_normalized.json",
     "available_players_normalized.json",
@@ -264,6 +266,20 @@ def load_action_center(target_date=None, now=None):
 
             trades = None
 
+    from daily_standings import FILENAME, summary
+    from category_strategy import build_category_strategy
+
+    scoreboard = None
+    daily_league = None
+    try:
+        candidate = read_json(FILENAME)
+        scoreboard = summary(candidate)
+        if candidate["date"] == target_date:
+            daily_league = candidate
+            strategy = build_category_strategy(candidate["standings"])
+    except SOURCE_ERRORS:
+        pass
+
     result = build_action_center(
         target_date,
         daily=daily,
@@ -277,6 +293,19 @@ def load_action_center(target_date=None, now=None):
         now=now,
     )
 
+
+    result["daily_standings"] = scoreboard
+    result["daily_standings_fresh"] = daily_league is not None
+    # Historical display only; never feed this into transaction builders.
+    if forecast is None:
+        try:
+            manifest = read_json("enhanced_manifest.json")
+            expected = manifest["hashes"]["season_forecast.json"]
+            if hashlib.sha256((DATA / "season_forecast.json").read_bytes()).hexdigest() == expected:
+                result["historical_forecast"] = read_json("season_forecast.json")
+        except SOURCE_ERRORS:
+            pass
+    result["forecast_basis"] = "Validated analytical snapshot; not live standings"
 
     try:
         ownership, available_keys = load_ownership_evidence()
@@ -313,7 +342,7 @@ def load_action_center(target_date=None, now=None):
 
 
     def daily_goalie_loader():
-        if daily is None or enhanced is None:
+        if daily is None:
             raise ValueError(
                 "Validated daily or league evidence unavailable."
             )
@@ -327,7 +356,7 @@ def load_action_center(target_date=None, now=None):
                 "Daily roster reconciliation required."
             )
 
-        league = read_json("league_analysis.json")
+        league = daily_league or read_json("league_analysis.json")
 
         review = build_daily_goalie_review(
             daily,
@@ -335,6 +364,17 @@ def load_action_center(target_date=None, now=None):
             target_date,
         )
 
+        if daily_league is not None:
+            from games_limits import load_games_usage
+            usage = load_games_usage()
+            stats = daily_league["my_team"]["stats"]
+            if usage["stale"] or usage["positions"]["G"]["played"] != stats["30"]:
+                review["decision"] = "PARTIAL REVIEW"
+                review["best_combination"] = None
+                review["combinations"] = []
+                for row in review["recommendations"]:
+                    if row["action"] in ("PREFERRED START", "REVIEW BENCH", "REVIEW START"):
+                        row.update(action="MONITOR", reason="Verify current Yahoo goalie games limit.")
         review["advisory_only"] = True
         review["daily_fresh"] = result["safety"]["daily_fresh"]
 

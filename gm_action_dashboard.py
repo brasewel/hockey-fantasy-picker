@@ -100,16 +100,23 @@ def render_championship(result):
 
     outlook = result["championship_outlook"]
 
+    scoreboard = result.get("daily_standings")
+    if scoreboard:
+        st.caption(f"League standings: {scoreboard['generated_at']} (verify date)")
+        first, second = st.columns(2)
+        first.metric("League rank", scoreboard["rank"])
+        second.metric("Roto points", scoreboard["points"])
     if outlook:
+        st.caption(f"Forecast baseline: {outlook['snapshot_date']}; not live standings.")
         first, second = st.columns(2)
 
         first.metric(
-            "Current rank",
+            "Forecast baseline rank",
             outlook["current_rank"],
         )
 
         second.metric(
-            "Current roto points",
+            "Forecast baseline points",
             outlook["current_points"],
         )
 
@@ -138,6 +145,11 @@ def render_championship(result):
             "Conditional forecasts, "
             "not championship probabilities."
         )
+
+    if not outlook and result.get("historical_forecast"):
+        historical = result["historical_forecast"]
+        st.caption(f"Historical forecast only: {historical['snapshot_date']}. Not validated for current decisions.")
+        st.dataframe([{"Scenario": name, "Projected rank": row["projected_rank"], "Projected points": row["projected_points"]} for name, row in historical["scenarios"].items()], hide_index=True, width="stretch")
 
     if result["category_priorities"]:
         st.dataframe(

@@ -173,9 +173,21 @@ gap = standings[0]["total_roto_points"] - points
 
 col1, col2, col3, col4 = st.columns(4)
 
-col1.metric("League Rank", f"{rank}/{len(standings)}")
-col2.metric("Roto Points", f"{points:.1f}")
-col3.metric("Gap to First", f"{gap:.1f}")
+# Keep weekly analytical inputs unchanged; display daily scoreboard separately.
+try:
+    from daily_standings import summary, FILENAME
+    daily_board = load_json(FILENAME)
+    board = summary(daily_board)
+    if datetime.fromisoformat(board["generated_at"]).timestamp() < analysis_path.stat().st_mtime:
+        raise ValueError("Weekly standings are newer")
+    st.caption(f"Daily standings: {board['generated_at']} | Other analytical tabs use the weekly snapshot.")
+    col1.metric("League Rank", f"{board['rank']}/{len(daily_board['standings'])}")
+    col2.metric("Roto Points", f"{board['points']:.1f}")
+    col3.metric("Gap to First", f"{daily_board['standings'][0]['total_roto_points'] - board['points']:.1f}")
+except (OSError, ValueError, KeyError, TypeError):
+    col1.metric("Cached League Rank", f"{rank}/{len(standings)}")
+    col2.metric("Cached Roto Points", f"{points:.1f}")
+    col3.metric("Cached Gap to First", f"{gap:.1f}")
 col4.metric(
     "Transactions Screened",
     transactions["evaluated_combinations"],

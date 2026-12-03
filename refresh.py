@@ -461,6 +461,14 @@ def _generate_daily_snapshot(target_date):
         else "COMPLETE"
     )
 
+    # A scoreboard failure must not discard usable daily lineup evidence.
+    from daily_standings import collect_once
+    try:
+        collect_once()
+    except Exception as exc:
+        result["standings_refresh_error"] = type(exc).__name__
+        print("Daily standings unavailable:", type(exc).__name__, flush=True)
+
     save_daily_snapshot(result)
 
     saved = load_daily_snapshot(target_date)

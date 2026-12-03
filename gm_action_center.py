@@ -765,13 +765,18 @@ def print_report(result):
             "|", row["strategy"],
         )
 
-    print("\nCHAMPIONSHIP OUTLOOK")
+    print("\nDAILY LEAGUE STANDINGS")
+    print(json.dumps(result.get("daily_standings"), indent=2))
+    print("\nCHAMPIONSHIP OUTLOOK (validated forecast baseline, not live standings)")
 
     print(json.dumps(
         result["championship_outlook"],
         indent=2,
     ))
 
+    if result.get("historical_forecast"):
+        print("\nHISTORICAL FORECAST ONLY")
+        print(json.dumps(result["historical_forecast"], indent=2))
     print("\nFINAL ROSTER DECISION")
     print(result["roster_decision"])
 

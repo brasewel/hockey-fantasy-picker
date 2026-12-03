@@ -55,8 +55,9 @@ def extract_stats(node):
     return result
 
 
-def get_league_data():
-    raw = load_json("team_stats.json")
+def get_league_data(raw=None):
+    if raw is None:
+        raw = load_json("team_stats.json")
     teams = parse_teams(raw)
 
     if len(teams) != 10:

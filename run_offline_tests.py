@@ -61,6 +61,7 @@ TEST_MODULES = (
     "test_goalie_cross_date",
     "test_gm_pregame_authorization",
     "test_refresh_callbacks",
+    "test_daily_standings",
 )
 
 

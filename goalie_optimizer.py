@@ -328,6 +328,9 @@ def optimize_goalies(standings, goalies):
         })
 
     if usage["stale"]:
+        result["best_combination"] = None
+        result["unresolved_goalies"] = unresolved
+        result["limitations"] = ["Verify current Yahoo games limits."]
         return result
 
     capacity = min(

@@ -36,10 +36,10 @@ def build_daily_goalie_review(daily, standings, target_date):
         "projected_shortfall": result["projected_shortfall"],
         "snapshot_stale": result["snapshot_stale"],
         "recommendations": recommendations,
-        "best_combination": result["best_combination"],
-        "unresolved_goalies": result["unresolved_goalies"],
+        "best_combination": result.get("best_combination"),
+        "unresolved_goalies": result.get("unresolved_goalies", names),
         "combinations": result["combinations"],
-        "limitations": result["limitations"],
+        "limitations": result.get("limitations", ["Verify current Yahoo games limits."]),
         "manual_verification_required": True,
         "automatic_transactions": False,
     }

@@ -14,6 +14,9 @@ TARGET_DATE = "2026-12-01"
 class RefreshPipelineTests(unittest.TestCase):
 
     def setUp(self):
+        usage = patch("games_limits.load_games_usage", return_value={"stale": False})
+        usage.start()
+        self.addCleanup(usage.stop)
         self.events = []
 
         @contextmanager
