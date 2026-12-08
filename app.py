@@ -107,9 +107,22 @@ if mode:
         st.session_state["refresh_notice"] = notice
         st.rerun()
     except Exception as exc:
-        st.error(f"{mode} refresh failed: {exc}")
-        st.warning("Refresh incomplete. Previous saved recommendations are historical only.")
-        st.stop()
+        from infrastructure.refresh_cooldown import RefreshCooldown
+
+        st.session_state.pop("refresh_notice", None)
+
+        if isinstance(exc, RefreshCooldown):
+            st.info(
+                f"Refresh temporarily unavailable: {exc}. "
+                "Displaying the last saved analysis."
+            )
+        else:
+            st.error(f"{mode} refresh failed: {exc}")
+            st.warning(
+                "Refresh did not complete. "
+                "Previous recommendations are historical only."
+            )
+            st.stop()
 
 if st.session_state.get("refresh_notice"):
     st.sidebar.info(st.session_state["refresh_notice"])

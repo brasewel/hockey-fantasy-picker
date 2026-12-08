@@ -552,11 +552,13 @@ def main():
             "Rebuild trade intelligence first."
         )
 
-    league = load_json("league_analysis.json")
+    from analysis.championship.daily_standings import analytical_league
+    usage = load_games_usage()
+    league = analytical_league(load_json, usage)
 
     forecast = build_forecast(
         league["standings"],
-        load_games_usage(),
+        usage,
     )
 
     result = build_trade_impact(

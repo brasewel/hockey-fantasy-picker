@@ -443,11 +443,13 @@ def build_acquisition_analysis(
 
 
 def main():
+    from analysis.championship.daily_standings import analytical_league
+    from analysis.championship.games_limits import load_games_usage
     result = build_acquisition_analysis(
         load_json("player_analysis.json"),
         load_json("player_intelligence.json"),
         load_json("season_forecast.json"),
-        load_json("league_analysis.json"),
+        analytical_league(load_json, load_games_usage()),
     )
 
     print("=" * 70)

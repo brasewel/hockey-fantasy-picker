@@ -599,6 +599,8 @@ def build_trade_analysis(
 
 def main():
     from config import TEAM_KEY
+    from analysis.championship.daily_standings import analytical_league
+    from analysis.championship.games_limits import load_games_usage
 
     ownership = load_json(
         "collection_validation.json"
@@ -609,7 +611,7 @@ def main():
     result = build_trade_analysis(
         load_json("player_analysis.json"),
         ownership,
-        load_json("league_analysis.json"),
+        analytical_league(load_json, load_games_usage()),
         TEAM_KEY,
     )
 

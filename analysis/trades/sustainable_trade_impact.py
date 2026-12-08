@@ -49,11 +49,10 @@ def impact_fingerprints():
         "sustainable_valuation.json",
     )
 
+    from analysis.championship.daily_standings import scoreboard_fingerprint
     return {
-        name: hashlib.sha256(
-            (data_dir / name).read_bytes()
-        ).hexdigest()
-        for name in filenames
+        **scoreboard_fingerprint(data_dir),
+        **{name: hashlib.sha256((data_dir / name).read_bytes()).hexdigest() for name in filenames},
     }
 
 
@@ -351,8 +350,9 @@ def main():
                 "Rebuild it before running trade impact."
             )
 
-        league = load_json("league_analysis.json")
+        from analysis.championship.daily_standings import analytical_league
         usage = load_games_usage()
+        league = analytical_league(load_json, usage)
 
         forecast = build_forecast(
             league["standings"],

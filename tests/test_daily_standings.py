@@ -19,3 +19,26 @@ class DailyStandingsTests(unittest.TestCase):
         with patch.object(ds, 'get_league_data', return_value=[{'team_key':'same'}]*10), patch.object(ds, 'calculate_roto_points', side_effect=lambda x:x):
             with self.assertRaisesRegex(ValueError, 'Duplicate'):
                 ds.build_snapshot({}, datetime.now(ds.EASTERN))
+
+
+class AnalyticalStandingsTests(unittest.TestCase):
+    def test_tracker_date_selects_daily(self):
+        from analysis.championship.daily_standings import analytical_league, FILENAME
+        daily = {'date': '2026-12-08', 'standings': []}
+        self.assertIs(analytical_league({FILENAME: daily}.__getitem__, {'snapshot_date': '2026-12-08'}), daily)
+
+    def test_different_date_preserves_weekly(self):
+        from analysis.championship.daily_standings import analytical_league, FILENAME
+        weekly = {'standings': []}
+        data = {FILENAME: {'date': '2026-12-07'}, 'league_analysis.json': weekly}
+        self.assertIs(analytical_league(data.__getitem__, {'snapshot_date': '2026-12-08'}), weekly)
+
+    def test_scoreboard_changes_invalidate_fingerprint(self):
+        from analysis.championship.daily_standings import scoreboard_fingerprint, FILENAME
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = scoreboard_fingerprint(root)
+            (root / FILENAME).write_text('{}')
+            self.assertNotEqual(before, scoreboard_fingerprint(root))

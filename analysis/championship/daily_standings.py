@@ -41,3 +41,24 @@ def summary(snapshot):
     return {"date": snapshot["date"], "generated_at": snapshot["generated_at"],
             "rank": 1 + sum(t["total_roto_points"] > points for t in snapshot["standings"]),
             "points": points, "category_opportunities": snapshot["category_opportunities"]}
+
+
+def analytical_league(read, usage):
+    """Use the scoreboard for the tracker date; preserve weekly collection.
+
+    Forecast reconciliation still checks actual games totals. A missing or
+    differently dated scoreboard leaves the weekly snapshot as fallback.
+    """
+    try:
+        daily = read(FILENAME)
+    except FileNotFoundError:
+        daily = None
+    if daily is not None and daily['date'] == usage['snapshot_date']:
+        return daily
+    return read('league_analysis.json')
+
+
+def scoreboard_fingerprint(data_dir):
+    import hashlib
+    path = data_dir / FILENAME
+    return {FILENAME: hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None}

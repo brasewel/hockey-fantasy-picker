@@ -568,8 +568,9 @@ def build_sensitivity(standings, forecast):
 
 
 def main():
-    league = load_json("league_analysis.json")
+    from analysis.championship.daily_standings import analytical_league
     usage = load_games_usage()
+    league = analytical_league(load_json, usage)
 
     result = build_forecast(
         league["standings"],

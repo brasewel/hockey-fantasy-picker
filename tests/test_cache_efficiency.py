@@ -12,6 +12,9 @@ class CacheEfficiencyTests(unittest.TestCase):
         usage = patch("analysis.championship.games_limits.load_games_usage", return_value={"stale": False})
         usage.start()
         self.addCleanup(usage.stop)
+        scoreboard = patch.object(refresh, "_collect_scoreboard_for_analysis")
+        scoreboard.start()
+        self.addCleanup(scoreboard.stop)
         self.date = "2026-12-01"
 
     def test_cached_reuses_valid_analysis(self):

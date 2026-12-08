@@ -94,6 +94,8 @@ def input_hashes():
         for name in INPUTS
     }
 
+    from analysis.championship.daily_standings import scoreboard_fingerprint
+    result.update(scoreboard_fingerprint(DATA_DIR))
     result.update({
         f"model:{name}": digest(BASE_DIR / name)
         for name in MODEL_FILES
@@ -213,7 +215,9 @@ def rebuild_trade_analysis():
     validate_ownership_source(ownership)
 
     analysis = read_json("player_analysis.json")
-    league = read_json("league_analysis.json")
+    from analysis.championship.daily_standings import analytical_league
+    usage = load_games_usage()
+    league = analytical_league(read_json, usage)
     historical = read_json(
         "historical_intelligence.json"
     )
@@ -273,7 +277,7 @@ def rebuild_trade_analysis():
 
     forecast = build_forecast(
         league["standings"],
-        load_games_usage(),
+        usage,
     )
 
     impact = build_impact(

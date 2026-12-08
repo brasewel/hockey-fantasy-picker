@@ -28,7 +28,8 @@ def read(name):
 
 
 def fingerprints():
-    return {name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in INPUTS + OUTPUTS}
+    from analysis.championship.daily_standings import scoreboard_fingerprint
+    return {**scoreboard_fingerprint(DATA), **{name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in INPUTS + OUTPUTS}}
 
 
 def write(name, value):
@@ -76,8 +77,10 @@ def _refresh_enhanced(target_date=None):
     MANIFEST.unlink(missing_ok=True)
     target_date = target_date or datetime.now(ZoneInfo('America/Toronto')).date().isoformat()
     remaining_games(require_fresh=True)
-    before = {name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in INPUTS}
-    write('category_strategy.json', build_category_strategy(read('league_analysis.json')['standings']))
+    from analysis.championship.daily_standings import analytical_league, scoreboard_fingerprint
+    from analysis.championship.games_limits import load_games_usage
+    before = {**scoreboard_fingerprint(DATA), **{name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in INPUTS}}
+    write('category_strategy.json', build_category_strategy(analytical_league(read, load_games_usage())['standings']))
     run('projection_engine.py', target_date)
     run('roster_simulator.py', target_date)
     run('transaction_guard.py')
@@ -111,6 +114,7 @@ def _refresh_data(on_progress=None, target_date=None):
         run(script)
     if on_progress:
         on_progress(total, total, 'Enhanced roster analysis')
+    _collect_scoreboard_for_analysis()
     _refresh_enhanced(target_date)
     print('Refresh pipeline finished.', flush=True)
 
@@ -133,6 +137,11 @@ def load_daily_snapshot(target_date):
     return None
 
 
+def _collect_scoreboard_for_analysis():
+    from analysis.championship.daily_standings import collect_once
+    collect_once()
+
+
 def _refresh_mode(mode, target_date):
     if mode == 'full':
         _refresh_data(target_date=target_date)
@@ -143,16 +152,23 @@ def _refresh_mode(mode, target_date):
         for name in ('league_analysis.json', 'player_analysis.json', 'transaction_analysis.json'):
             read(name)
 
-        if mode == "quick":
+        if mode in ("quick", "cached"):
             from analysis.championship.games_limits import load_games_usage
 
             if load_games_usage()["stale"]:
                 print(
                     "Games usage is stale. "
-                    "Refreshing daily lineup only.",
+                    + (
+                        "Refreshing daily lineup only."
+                        if mode == "quick"
+                        else "Retaining saved daily analysis."
+                    ),
                     flush=True,
                 )
                 return
+
+        if mode == "quick":
+            _collect_scoreboard_for_analysis()
 
         try:
             load_enhanced(target_date)
@@ -360,7 +376,7 @@ def refresh_mode(
     from analysis.championship.games_limits import load_games_usage
 
     daily_only = (
-        mode == "quick"
+        mode in ("quick", "cached")
         and load_games_usage()["stale"]
     )
 
