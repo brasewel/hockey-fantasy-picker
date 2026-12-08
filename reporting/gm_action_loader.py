@@ -331,13 +331,16 @@ def load_action_center(target_date=None, now=None):
         available_keys=available_keys,
     )
 
+    reconciled = result["safety"].get("roster_reconciliation") or {}
     health["Ownership reconciliation"] = {
         "status": (
             "AVAILABLE"
-            if result["safety"]["ownership_valid"]
+            if result["safety"]["ownership_valid"] and reconciled.get("consistent")
             else "UNAVAILABLE"
         ),
-        "reason": result["safety"]["ownership_error"],
+        "reason": result["safety"]["ownership_error"] or (
+            None if reconciled.get("consistent") else "Daily roster reconciliation required."
+        ),
     }
 
 

@@ -60,7 +60,8 @@ class RefreshPipelineTests(unittest.TestCase):
             ),
         )
 
-        for patcher in (protection, validation, core):
+        sync = patch("infrastructure.ownership_refresh.synchronize_if_changed")
+        for patcher in (protection, validation, core, sync):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -86,8 +87,8 @@ class RefreshPipelineTests(unittest.TestCase):
             self.events,
             [
                 "lock acquired",
-                "core analysis",
                 "daily analysis",
+                "core analysis",
                 "validated",
                 "success",
                 "lock released",
@@ -138,8 +139,8 @@ class RefreshPipelineTests(unittest.TestCase):
             self.events,
             [
                 "lock acquired",
-                "core analysis",
                 "daily analysis",
+                "core analysis",
                 "validated",
                 "success",
                 "lock released",

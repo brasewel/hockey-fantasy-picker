@@ -399,6 +399,13 @@ def refresh_mode(
             else validate_refresh_outputs(target_date)
         ),
     ):
+        if mode == "quick":
+            daily = _generate_daily_snapshot(target_date)
+            from infrastructure.ownership_refresh import synchronize_if_changed
+            synchronize_if_changed(daily, read, run)
+            _refresh_mode(mode, target_date)
+            return daily
+
         _refresh_mode(mode, target_date)
 
         if mode == "cached":

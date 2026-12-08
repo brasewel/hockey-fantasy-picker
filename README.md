@@ -500,3 +500,16 @@ Keep development focused on better hockey decisions and easier daily operation. 
 ## Source layout
 
 The root keeps `app.py`, `config.py`, `run_offline_tests.py` and compatibility launchers for the existing scheduled jobs and Pushbullet test. Implementation modules live in `analysis/`, `collectors/`, `dashboard/`, `automation/`, `notifications/`, `reporting/`, `infrastructure/`, `scripts/` and `tests/`. Run module commands from the repository root using `python -m package.module`. Data, runtime files, credentials and certificates stay at their original root-relative paths.
+
+### Roster transactions between weekly refreshes
+
+After an add, drop or trade, run **Quick Refresh & Analyze**. It compares the
+selected daily roster with cached ownership and, on a mismatch, collects the
+league's ten rosters under the existing protected refresh lock. It filters the
+cached waiver pool, rebuilds player and transaction analysis, and validates
+ownership before publishing. Missing season statistics may require additional
+protected requests. No full waiver pagination is triggered by this path.
+Newly dropped players are not assumed available; the next full collection
+rediscovers them. Other teams' changes alone do not trigger this synchronization.
+Cached analysis does not collect ownership. The weekly refresh remains necessary
+for current waiver availability and comprehensive player intelligence.
