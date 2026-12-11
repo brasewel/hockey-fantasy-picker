@@ -134,6 +134,54 @@ class CollectionValidatorTests(unittest.TestCase):
             self.validate()["status"], "FAILED"
         )
 
+    def test_owned_unevaluated_reconciliation(self):
+        from unittest.mock import patch
+        from infrastructure import collection_validator as validator
+        from config import TEAM_KEY
+
+        self.rosters[0]["team_key"] = TEAM_KEY
+        self.standings[0]["team_key"] = TEAM_KEY
+        for position, stats, expected in (
+            ("G", {"0": 0}, "PASSED"),
+            ("C", {"0": 0}, "PASSED"),
+            ("G", {"0": 5}, "PASSED"),
+            ("G", {"0": 5, "19": 2, "23": 2.5, "26": .91, "27": 0}, "FAILED"),
+        ):
+            with self.subTest(position=position, stats=stats):
+                files = {
+                    "league_analysis.json": {"standings": self.standings},
+                    "all_team_rosters.json": self.rosters,
+                    "my_roster_normalized.json": self.my_roster,
+                    "available_players_normalized.json": self.available,
+                    "player_database.json": [{"player_key": "player.1", "position_type": position,
+                        "ownership": {"team_key": TEAM_KEY}, "season_stats": stats}],
+                    "player_analysis.json": {"skaters": [], "goalies": [],
+                        "unevaluated_owned": [{"player_key": "player.1"}]},
+                }
+                with patch.object(validator, "load_json", side_effect=files.__getitem__), patch.object(validator, "fingerprint", return_value="hash"):
+                    self.assertEqual(validator.validate_collection()["status"], expected)
+                    files["player_analysis.json"]["unevaluated_owned"] = []
+                    self.assertEqual(validator.validate_collection()["status"], "FAILED")
+
+    def test_analyzer_records_zero_game_owned_players(self):
+        import tempfile
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        from analysis.skaters import player_analyzer as analyzer
+        from config import TEAM_KEY
+
+        players = [{"player_key": key, "position_type": pos, "name": key,
+                    "ownership": {"team_key": TEAM_KEY}, "season_stats": {"0": 0}}
+                   for key, pos in (("goalie", "G"), ("skater", "C"))]
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(analyzer, "DATA_DIR", Path(directory)), patch.object(analyzer, "load_json", return_value=players), patch.object(analyzer, "build_baselines", return_value={}):
+                analyzer.main()
+            report = json.loads((Path(directory) / "player_analysis.json").read_text())
+        self.assertEqual(report["goalies"], [])
+        self.assertEqual(report["skaters"], [])
+        self.assertEqual({row["player_key"] for row in report["unevaluated_owned"]}, {"goalie", "skater"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

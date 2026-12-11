@@ -123,6 +123,19 @@ def load_ownership_evidence():
     return payload, available
 
 
+def validate_report_roster(daily, target_date):
+    """Use the same ownership evidence as the Action Center."""
+    from reporting.gm_action_safety import (
+        validate_ownership, reconcile_daily_roster,
+    )
+
+    validate_daily_snapshot(daily, target_date)
+    payload, _ = load_ownership_evidence()
+    ownership = validate_ownership(payload, TEAM_KEY)
+    if not reconcile_daily_roster(daily, ownership, TEAM_KEY)["consistent"]:
+        raise ValueError("Daily roster differs from validated ownership.")
+
+
 def load_action_center(target_date=None, now=None):
     target_date = str(
         resolve_target_date(target_date)

@@ -42,3 +42,8 @@ class AnalyticalStandingsTests(unittest.TestCase):
             before = scoreboard_fingerprint(root)
             (root / FILENAME).write_text('{}')
             self.assertNotEqual(before, scoreboard_fingerprint(root))
+
+    def test_newer_daily_does_not_fall_back_to_weekly(self):
+        data = {ds.FILENAME: {'date': '2026-12-11'}, 'league_analysis.json': {}}
+        with self.assertRaisesRegex(ValueError, 'predates'):
+            ds.analytical_league(data.__getitem__, {'snapshot_date': '2026-12-10'})

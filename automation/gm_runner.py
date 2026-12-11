@@ -206,7 +206,7 @@ def run(mode="report", target_date=None, **callbacks):
                 "refresh_quality", "UNKNOWN"
             )
 
-            if daily_quality == "COMPLETE":
+            if daily_quality == "COMPLETE" and not daily.get("secondary_refresh_error"):
                 status = "SUCCESS"
 
             else:
@@ -375,6 +375,8 @@ def main():
         print(
             "GM runner failed:",
             type(exc).__name__,
+            str(exc) if isinstance(exc, (ValueError, RuntimeError))
+            else "(details omitted)",
             file=sys.stderr,
         )
 

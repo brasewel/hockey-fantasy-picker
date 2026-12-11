@@ -2,7 +2,7 @@
 
 import unittest
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 import infrastructure.refresh as refresh
@@ -61,7 +61,8 @@ class RefreshPipelineTests(unittest.TestCase):
         )
 
         sync = patch("infrastructure.ownership_refresh.synchronize_if_changed")
-        for patcher in (protection, validation, core, sync):
+        checkpoint = patch("infrastructure.refresh_safety.secondary_checkpoint", side_effect=nullcontext)
+        for patcher in (protection, validation, core, sync, checkpoint):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -219,6 +220,21 @@ class RefreshPipelineTests(unittest.TestCase):
         self.assertEqual(
             self.events[-1], "lock released"
         )
+
+    def test_secondary_failure_keeps_daily_evidence(self):
+        result = {"date": TARGET_DATE, "refresh_quality": "COMPLETE"}
+        with (
+            patch.object(refresh, "_generate_daily_snapshot", return_value=result),
+            patch.object(refresh, "_refresh_mode", side_effect=ValueError("mismatch")),
+            patch.object(refresh, "MANIFEST"),
+            patch.object(refresh, "save_daily_snapshot") as save,
+            patch.object(refresh, "validate_refresh_outputs") as validate,
+        ):
+            actual = refresh.refresh_mode("quick", TARGET_DATE)
+        self.assertEqual(actual["refresh_quality"], "COMPLETE")
+        self.assertEqual(actual["secondary_refresh_error"], "ValueError")
+        save.assert_called_once_with(actual)
+        validate.assert_called_once_with(TARGET_DATE, daily_only=True)
 
     def test_invalid_mode_rejected(self):
         with self.assertRaises(ValueError):

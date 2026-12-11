@@ -39,6 +39,10 @@ class IRRefreshTests(unittest.TestCase):
         self.history.write_text("{}")
         self.daily.write_text("{}")
 
+    def test_missing_snapshot_rejected_cleanly(self):
+        with self.assertRaisesRegex(ValueError, "unavailable or invalid"):
+            ir.validate_daily_snapshot(None, self.date)
+
     def test_valid_cache_reused(self):
         with (
             patch.object(

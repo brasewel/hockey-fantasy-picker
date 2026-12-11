@@ -271,6 +271,7 @@ def main():
     skaters = []
     goalies = []
     skipped = []
+    unevaluated_owned = []
 
     for player in players:
         if is_goalie(player):
@@ -280,6 +281,13 @@ def main():
                 goalies.append(result)
             else:
                 skipped.append(player_name(player))
+                if is_my_player(player):
+                    unevaluated_owned.append({
+                        "player_key": player["player_key"],
+                        "name": player_name(player),
+                        "status": player.get("status", ""),
+                        "reason": "INSUFFICIENT_SEASON_STATISTICS",
+                    })
 
         else:
             result = evaluate_skater(
@@ -290,6 +298,13 @@ def main():
                 skaters.append(result)
             else:
                 skipped.append(player_name(player))
+                if is_my_player(player):
+                    unevaluated_owned.append({
+                        "player_key": player["player_key"],
+                        "name": player_name(player),
+                        "status": player.get("status", ""),
+                        "reason": "INSUFFICIENT_SEASON_STATISTICS",
+                    })
 
     skaters.sort(
         key=lambda p: p["score"],
@@ -375,6 +390,7 @@ def main():
         "skaters": skaters,
         "goalies": goalies,
         "insufficient_data": skipped,
+        "unevaluated_owned": unevaluated_owned,
     }
 
     output = DATA_DIR / "player_analysis.json"

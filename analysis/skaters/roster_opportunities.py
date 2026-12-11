@@ -250,9 +250,13 @@ def assess_ir_capacity(daily, capacity):
 
         counts[position] = counts.get(position, 0) + 1
 
+    # Yahoo allows unused starting slots to remain empty while
+    # their players are benched. Enforce total non-IR capacity
+    # rather than the nominal bench count, but retain all other limits.
     if any(
         count > capacity[position]
         for position, count in counts.items()
+        if position != "BN"
     ):
         raise ValueError(
             "Roster assignments exceed league capacity."
@@ -264,6 +268,11 @@ def assess_ir_capacity(daily, capacity):
     )
 
     occupied_active = len(roster) - occupied_ir
+
+    if occupied_active > active_capacity:
+        raise ValueError(
+            "Roster assignments exceed league capacity."
+        )
 
     return {
         "ir_capacity": ir_capacity,

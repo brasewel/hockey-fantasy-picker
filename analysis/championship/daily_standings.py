@@ -53,8 +53,11 @@ def analytical_league(read, usage):
         daily = read(FILENAME)
     except FileNotFoundError:
         daily = None
-    if daily is not None and daily['date'] == usage['snapshot_date']:
-        return daily
+    if daily is not None:
+        if daily['date'] == usage['snapshot_date']:
+            return daily
+        if daily['date'] > usage['snapshot_date']:
+            raise ValueError('Maximum Games tracker predates daily standings; update tracker.')
     return read('league_analysis.json')
 
 

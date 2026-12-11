@@ -56,6 +56,19 @@ class RefreshSafetyTests(unittest.TestCase):
             json.dumps({"version": 1})
         )
 
+    def test_secondary_rollback_keeps_daily_checkpoint(self):
+        daily = safety.DATA_DIR / "gm_daily_2026-12-01.json"
+        with safety.protected_refresh("test", "2026-12-01"):
+            daily.write_text('{"date":"2026-12-01"}')
+            with self.assertRaises(ValueError):
+                with safety.secondary_checkpoint():
+                    self.file.write_text('{"version":2}')
+                    daily.unlink()
+                    raise ValueError("secondary failure")
+            self.assertTrue(daily.exists())
+            self.assertEqual(json.loads(self.file.read_text()), {"version": 1})
+        self.assertTrue(daily.exists())
+
     def test_snapshot_created(self):
         snapshot = safety.create_snapshot()
 

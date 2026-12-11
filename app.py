@@ -92,6 +92,11 @@ if mode:
                 "Daily recommendations retain their original timestamp."
             )
 
+        elif result and result.get("secondary_refresh_error"):
+            notice = (
+                "Daily refresh saved; secondary analysis unavailable. "
+                "Review Data Health before acting."
+            )
         elif result and result.get("refresh_quality") == "PARTIAL":
             notice = (
                 "Refresh completed with partial goalie data. "
@@ -880,19 +885,22 @@ with tabs[0]:
         current_names = {p["name"] for p in my_skaters}
         available_names = {p["name"] for p in available_skaters if p.get("healthy")}
         candidates = [m for m in moves if m["drop"] in current_names and m["add"] in available_names]
-        if gm:
-            live_names = {p["name"] for p in gm["skaters"]}
-            if live_names != current_names:
-                st.warning("Roster differs from stored analysis. Refresh Yahoo data before reviewing transactions.")
-                candidates = []
+        roster_error = None
+        try:
+            from reporting.gm_action_loader import validate_report_roster
+            validate_report_roster(gm, str(gm_date))
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            roster_error = str(exc)
+            candidates = []
+            st.warning(f"Roster reconciliation unavailable: {exc}")
         enhanced = None
         strategy = None
         st.info("HOLD pending review — no automatic add/drop instructions.")
         try:
             from infrastructure.refresh import load_enhanced
             enhanced, strategy = load_enhanced(str(gm_date))
-            if gm and (live_names != current_names or {p["name"] for p in gm["goalies"]} != {p["name"] for p in my_goalies}):
-                raise ValueError("Live roster differs from stored analysis.")
+            if roster_error is not None:
+                raise ValueError(roster_error)
             st.caption("Schedule-adjusted watchlist; utility is not projected roto points.")
             priority = enhanced["priority_candidates"]
             if not priority:

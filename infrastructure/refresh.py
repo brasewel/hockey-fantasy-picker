@@ -80,7 +80,15 @@ def _refresh_enhanced(target_date=None):
     from analysis.championship.daily_standings import analytical_league, scoreboard_fingerprint
     from analysis.championship.games_limits import load_games_usage
     before = {**scoreboard_fingerprint(DATA), **{name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in INPUTS}}
-    write('category_strategy.json', build_category_strategy(analytical_league(read, load_games_usage())['standings']))
+    usage = load_games_usage()
+    league = analytical_league(read, usage)
+    from config import TEAM_KEY
+    stats = next(t['stats'] for t in league['standings'] if t['team_key'] == TEAM_KEY)
+    positions = usage['positions']
+    if (float(stats['29']) != sum(positions[p]['played'] for p in ('C', 'LW', 'RW', 'D'))
+            or float(stats['30']) != positions['G']['played']):
+        raise ValueError('Games tracker and league standings disagree.')
+    write('category_strategy.json', build_category_strategy(league['standings']))
     run('projection_engine.py', target_date)
     run('roster_simulator.py', target_date)
     run('transaction_guard.py')
@@ -93,8 +101,10 @@ def _refresh_enhanced(target_date=None):
 
 
 def load_enhanced(target_date):
-    from analysis.championship.games_limits import remaining_games
+    from analysis.championship.games_limits import remaining_games, load_games_usage
+    from analysis.championship.daily_standings import analytical_league
     remaining_games(require_fresh=True)
+    analytical_league(read, load_games_usage())
     manifest = read(MANIFEST.name)
     if manifest['date'] != target_date or manifest['hashes'] != fingerprints():
         raise ValueError('Analysis date or source files changed.')
@@ -220,7 +230,8 @@ def resolve_target_date(target_date=None):
 def validate_refresh_outputs(
     target_date, *, daily_only=False
 ):
-    validate_json_files()
+    if not daily_only:
+        validate_json_files()
 
     if daily_only:
         daily = load_daily_snapshot(target_date)
@@ -375,10 +386,23 @@ def refresh_mode(
 
     from analysis.championship.games_limits import load_games_usage
 
-    daily_only = (
-        mode in ("quick", "cached")
-        and load_games_usage()["stale"]
-    )
+    try:
+        daily_only = (
+            mode in ("quick", "cached")
+            and load_games_usage()["stale"]
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        if mode != "quick":
+            raise
+        daily_only = True
+    validated = False
+
+    def validate():
+        if not validated:
+            if daily_only:
+                validate_refresh_outputs(target_date, daily_only=True)
+            else:
+                validate_refresh_outputs(target_date)
 
     with protected_refresh(
         mode,
@@ -391,19 +415,28 @@ def refresh_mode(
             {"authorize": authorize}
             if authorize is not None else {}
         ),
-        validator=lambda: (
-            validate_refresh_outputs(
-                target_date, daily_only=True
-            )
-            if daily_only
-            else validate_refresh_outputs(target_date)
-        ),
+        validator=validate,
     ):
         if mode == "quick":
             daily = _generate_daily_snapshot(target_date)
             from infrastructure.ownership_refresh import synchronize_if_changed
-            synchronize_if_changed(daily, read, run)
-            _refresh_mode(mode, target_date)
+            from infrastructure.refresh_safety import secondary_checkpoint
+            try:
+                with secondary_checkpoint():
+                    synchronize_if_changed(daily, read, run)
+                    _refresh_mode(mode, target_date)
+                    validate()
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                    subprocess.SubprocessError) as exc:
+                # The checkpoint has restored secondary data. Keep the daily
+                # evidence, but do not authorize dependent recommendations.
+                daily_only = True
+                daily["secondary_refresh_error"] = type(exc).__name__
+                MANIFEST.unlink(missing_ok=True)
+                save_daily_snapshot(daily)
+                print("Secondary analysis unavailable:", type(exc).__name__, flush=True)
+                validate()
+            validated = True
             return daily
 
         _refresh_mode(mode, target_date)

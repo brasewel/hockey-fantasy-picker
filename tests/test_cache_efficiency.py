@@ -162,7 +162,7 @@ class CacheEfficiencyTests(unittest.TestCase):
                 self.date, daily_only=True
             )
 
-        validate.assert_called_once_with()
+        validate.assert_not_called()
         daily.assert_called_once_with(self.date)
         enhanced.assert_not_called()
 

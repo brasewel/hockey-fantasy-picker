@@ -156,6 +156,28 @@ def restore_snapshot(snapshot):
         )
 
 
+@contextmanager
+def secondary_checkpoint():
+    """Rollback secondary writes under the existing outer refresh lock."""
+    snapshot = create_snapshot()
+    try:
+        yield
+    except BaseException:
+        # A failed restore must propagate beyond the partial-success handler.
+        try:
+            restore_snapshot(snapshot)
+        except BaseException as exc:
+            raise SecondaryRestoreFailure("Secondary rollback failed") from exc
+        raise
+    finally:
+        # The outer protected refresh retains its own recovery snapshot.
+        shutil.rmtree(snapshot, ignore_errors=True)
+
+
+class SecondaryRestoreFailure(Exception):
+    pass
+
+
 def validate_json_files():
     """Check JSON readability, not semantic completeness."""
 

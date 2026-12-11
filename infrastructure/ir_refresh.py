@@ -71,6 +71,11 @@ def input_hashes(target_date):
 
 
 def validate_daily_snapshot(daily, target_date):
+    if not isinstance(daily, dict):
+        raise ValueError(
+            "Daily roster snapshot unavailable or invalid."
+        )
+
     if daily.get("date") != target_date:
         raise ValueError(
             "Daily roster date mismatch."

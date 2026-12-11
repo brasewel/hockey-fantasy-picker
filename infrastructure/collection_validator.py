@@ -21,6 +21,7 @@ INPUT_FILES = (
     "available_players_normalized.json",
     "league_analysis.json",
     "player_analysis.json",
+    "player_database.json",
 )
 
 
@@ -233,10 +234,39 @@ def validate_collection():
         if player.get("my_player")
     }
 
-    if owned_keys != analyzed_keys:
+    # An owned player can lack usable season statistics. Verify explicit
+    # exclusions against the same raw database used by the analyzer.
+    from analysis.skaters import player_analyzer as analyzer
+
+    excluded = analysis.get("unevaluated_owned", [])
+    excluded_keys = [row["player_key"] for row in excluded]
+    database = load_json("player_database.json")
+    raw = {row["player_key"]: row for row in database}
+    valid_exclusions = set()
+    for key in excluded_keys:
+        player = raw.get(key)
+        if player is None or not analyzer.is_my_player(player):
+            continue
+        if analyzer.is_goalie(player):
+            insufficient = analyzer.evaluate_goalie(player) is None
+        else:
+            insufficient = analyzer.skater_rates(player) is None
+        if insufficient:
+            valid_exclusions.add(key)
+
+    if (
+        len(excluded_keys) != len(set(excluded_keys))
+        or set(excluded_keys) != valid_exclusions
+        or analyzed_keys & valid_exclusions
+        or owned_keys != analyzed_keys | valid_exclusions
+    ):
         result["errors"].append(
-            "Analyzed roster differs from "
-            "collected ownership."
+            "Analyzed roster differs from collected ownership."
+        )
+    result["unevaluated_owned_keys"] = sorted(valid_exclusions)
+    if valid_exclusions:
+        result["warnings"].append(
+            f"{len(valid_exclusions)} owned players lack evaluable season statistics."
         )
 
     available_conflicts = [

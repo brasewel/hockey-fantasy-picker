@@ -358,3 +358,22 @@ class GMActionLoaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class DetailedReportRosterTests(unittest.TestCase):
+    def test_owned_unevaluated_goalie_and_mismatch(self):
+        team = "mine"
+        ownership = {k: {"player_key": k, "team_key": team, "my_player": True} for k in ("A", "Demko")}
+        payload = {"status": "PASSED", "errors": [], "ownership_conflicts": [],
+                   "ownership": ownership, "owned_player_count": 2,
+                   "my_player_count": 2, "teams": {team: {"player_keys": ["A", "Demko"]}},
+                   "unevaluated_owned_keys": ["Demko"]}
+        daily = {"date": DATE, "generated_at": datetime.now().astimezone().isoformat(),
+                 "skaters": [{"player_key": "A"}], "goalies": [{"player_key": "Demko"}]}
+        with patch.object(loader, "TEAM_KEY", team), patch.object(loader, "load_ownership_evidence", return_value=(payload, set())):
+            loader.validate_report_roster(daily, DATE)
+            daily["goalies"] = [{"player_key": "unexpected"}]
+            with self.assertRaises(ValueError):
+                loader.validate_report_roster(daily, DATE)
+            with self.assertRaises(ValueError):
+                loader.validate_report_roster(None, DATE)
