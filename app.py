@@ -550,7 +550,7 @@ with tabs[7]:
         except (OSError, ValueError):
             st.warning("Saved games usage could not be read.")
     with st.expander("Maximum Games Tracker", expanded=True):
-        st.caption("Enter Yahoo Maximum Games totals once, then update when needed. These are manual snapshots, not live API data.")
+        st.caption("Quick Refresh reconciles historical Yahoo appearances. Manual entry is a fallback. Automatic projections are local estimates.")
         with st.form("games_usage_form"):
             snapshot_date = st.date_input("Snapshot date", value=eastern_today, max_value=eastern_today)
             cols = st.columns(3)
@@ -565,11 +565,14 @@ with tabs[7]:
                 played = cols[1].number_input(f"{pos} played", min_value=0, value=old.get("played"), step=1, key=f"used_{pos}", label_visibility="collapsed")
                 projected = cols[2].number_input(f"{pos} projected", min_value=0, value=old.get("projected"), step=1, key=f"proj_{pos}", label_visibility="collapsed")
                 entered[pos] = {"played": played, "projected": projected}
+            morning_baseline = st.checkbox("Totals include completed games through the day before the snapshot date (required for automatic catch-up)")
             if st.form_submit_button("Save games usage"):
                 if any(v["played"] is None or v["projected"] is None or v["projected"] < v["played"] for v in entered.values()):
                     st.error("Enter all totals; projected must be at least played.")
                 else:
-                    usage = {"date": str(snapshot_date), "positions": entered}
+                    usage = {"date": str(snapshot_date), "positions": entered, "source": "manual_yahoo", "projection_source": "manual_yahoo"}
+                    if morning_baseline:
+                        usage["through_date"] = (snapshot_date - timedelta(days=1)).isoformat()
                     DATA_DIR.mkdir(exist_ok=True)
                     tmp = games_path.with_suffix(".tmp")
                     tmp.write_text(json.dumps(usage, indent=2))
@@ -577,7 +580,7 @@ with tabs[7]:
                     tmp.replace(games_path)
                     st.success("Games usage saved locally.")
         if usage.get("positions"):
-            st.caption(f"Snapshot: {usage.get('date', 'Unknown')}")
+            st.caption(f"Snapshot: {usage.get('date', 'Unknown')} | Projection source: {usage.get('projection_source', 'manual / unspecified')}")
             if usage.get("date") != str(eastern_today):
                 st.warning("Snapshot is not from today. Verify totals before applying changes.")
             rows = []

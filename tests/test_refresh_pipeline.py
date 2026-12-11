@@ -62,7 +62,8 @@ class RefreshPipelineTests(unittest.TestCase):
 
         sync = patch("infrastructure.ownership_refresh.synchronize_if_changed")
         checkpoint = patch("infrastructure.refresh_safety.secondary_checkpoint", side_effect=nullcontext)
-        for patcher in (protection, validation, core, sync, checkpoint):
+        tracker = patch("analysis.championship.games_usage_sync.synchronize")
+        for patcher in (protection, validation, core, sync, checkpoint, tracker):
             patcher.start()
             self.addCleanup(patcher.stop)
 

@@ -419,6 +419,14 @@ def refresh_mode(
     ):
         if mode == "quick":
             daily = _generate_daily_snapshot(target_date)
+            # Keep a reconciled tracker even if secondary models fail later.
+            from analysis.championship.games_usage_sync import synchronize
+            if 'standings_refresh_error' not in daily:
+                try:
+                    synchronize(read, write)
+                    daily_only = load_games_usage()['stale']
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                    print('Maximum Games synchronization unavailable:', type(exc).__name__, flush=True)
             from infrastructure.ownership_refresh import synchronize_if_changed
             from infrastructure.refresh_safety import secondary_checkpoint
             try:

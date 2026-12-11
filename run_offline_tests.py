@@ -64,6 +64,7 @@ TEST_MODULES = (
     "tests.test_daily_standings",
     "tests.test_gm_pushbullet",
     "tests.test_ownership_refresh",
+    "tests.test_games_usage_sync",
 )
 
 

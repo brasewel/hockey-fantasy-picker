@@ -513,3 +513,18 @@ Newly dropped players are not assumed available; the next full collection
 rediscovers them. Other teams' changes alone do not trigger this synchronization.
 Cached analysis does not collect ownership. The weekly refresh remains necessary
 for current waiver availability and comprehensive player intelligence.
+
+### Automatic Maximum Games (reconciled historical appearances)
+
+Quick Refresh (including the existing morning job) attempts to advance a
+confirmed morning tracker baseline using Yahoo's historical roster/statistics
+endpoint, at most seven days per attempt. Only save when inferred skater and
+goalie totals match the current daily scoreboard. Bench and IR are excluded.
+No browser login is needed. Automatic projections are local remaining-pace
+estimates, not Yahoo projections. Ambiguous stats, cap crossings, corrections
+or mismatches require a verified manual baseline; daily evidence remains usable.
+Manual entry must explicitly confirm that totals cover completed games through
+the previous day before automatic catch-up. For the verified Dec 10 baseline
+only, run `python -m analysis.championship.games_usage_sync --confirm-dec10-baseline`
+once before the next protected Quick Refresh. Cached mode makes no new tracker
+requests. Full refresh does not independently advance the tracker.
